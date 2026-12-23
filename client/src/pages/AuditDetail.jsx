@@ -5,9 +5,60 @@
  */
 import { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import api, { getServerRoot } from '../api/axios';
+import api from '../api/axios';
 import Spinner from '../components/Spinner';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+
+/** Opens protected /uploads/... evidence via authenticated blob request (or safe http/https URL). */
+function EvidenceButton({ url, className = 'btn btn-xs btn-outline-secondary btn-sm small py-0 px-2' }) {
+  const toast = useToast();
+  const [opening, setOpening] = useState(false);
+
+  const handleOpen = async () => {
+    if (!url) return;
+    if (url.startsWith('/uploads/')) {
+      const filename = url.slice('/uploads/'.length);
+      setOpening(true);
+      try {
+        const res = await api.get(`/uploads/${encodeURIComponent(filename)}`, {
+          responseType: 'blob',
+        });
+        const objectUrl = URL.createObjectURL(res.data);
+        const win = window.open(objectUrl, '_blank', 'noopener,noreferrer');
+        if (!win) {
+          const a = document.createElement('a');
+          a.href = objectUrl;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        }
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      } catch (err) {
+        toast(err.response?.data?.message || 'Unable to load evidence photo', 'error');
+      } finally {
+        setOpening(false);
+      }
+      return;
+    }
+
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    } catch {
+      toast('Invalid evidence link', 'error');
+    }
+  };
+
+  return (
+    <button type="button" onClick={handleOpen} disabled={opening} className={className}>
+      {opening ? 'Loading…' : '📎 Evidence'}
+    </button>
+  );
+}
 
 function ResponseRow({ question, response }) {
   const val = response?.value;
@@ -28,17 +79,13 @@ function ResponseRow({ question, response }) {
         )}
       </td>
       <td className="align-top">
-        {response?.evidenceUrl && (
-          <a href={`${getServerRoot()}${response.evidenceUrl}`} target="_blank" rel="noreferrer" className="btn btn-xs btn-outline-secondary btn-sm small py-0 px-2">
-            📎 Evidence
-          </a>
-        )}
+        {response?.evidenceUrl && <EvidenceButton url={response.evidenceUrl} />}
       </td>
     </tr>
   );
 }
 
-function ResponseCard({ question, response, getServerRoot: getRoot }) {
+function ResponseCard({ question, response }) {
   const val = response?.value;
   const isYesNo = question?.type === 'YESNO';
   const isNo = isYesNo && val === 'NO';
@@ -58,9 +105,7 @@ function ResponseCard({ question, response, getServerRoot: getRoot }) {
           )}
         </div>
         {response?.evidenceUrl && (
-          <a href={`${getRoot()}${response.evidenceUrl}`} target="_blank" rel="noreferrer" className="audit-response-card-evidence">
-            📎 Evidence
-          </a>
+          <EvidenceButton url={response.evidenceUrl} className="audit-response-card-evidence border-0" />
         )}
       </div>
     </div>
@@ -122,7 +167,7 @@ export default function AuditDetail() {
                 <dt className="col-5 text-muted">Submitted</dt>
                 <dd className="col-7">{audit.submittedAt ? new Date(audit.submittedAt).toLocaleString() : '—'}</dd>
                 <dt className="col-5 text-muted">Template</dt>
-                <dd className="col-7">{template?.name ?? '—'} v{template?.version}</dd>
+                <dd className="col-7">{template?.name ?? '—'} v{audit.templateVersion ?? template?.version ?? '—'}</dd>
               </dl>
             </div>
           </div>
@@ -207,7 +252,7 @@ export default function AuditDetail() {
             {/* Mobile: card list */}
             <div className="d-md-none audit-responses-list">
               {(audit.responses ?? []).map((r) => (
-                <ResponseCard key={r.key} question={questionMap[r.key]} response={r} getServerRoot={getServerRoot} />
+                <ResponseCard key={r.key} question={questionMap[r.key]} response={r} />
               ))}
             </div>
           </div>
@@ -231,9 +276,7 @@ export default function AuditDetail() {
                       <p className="small text-muted mb-1">Action: {issue.actionText}</p>
                     )}
                     {issue.evidenceUrl && (
-                      <a href={`${getServerRoot()}${issue.evidenceUrl}`} target="_blank" rel="noreferrer" className="btn btn-sm btn-outline-secondary btn-xs">
-                        📎 Evidence
-                      </a>
+                      <EvidenceButton url={issue.evidenceUrl} className="btn btn-sm btn-outline-secondary btn-xs" />
                     )}
                   </div>
                 ))}

@@ -4,6 +4,7 @@
  */
 import { useLocation, Link, useNavigate } from 'react-router-dom';
 import { useEffect } from 'react';
+import { useAuth } from '../../context/AuthContext';
 
 const STATUS_LABEL = {
   SUBMITTED: { icon: '✅', text: 'Submitted — No issues found', color: 'success' },
@@ -13,11 +14,12 @@ const STATUS_LABEL = {
 export default function AuditSuccess() {
   const { state } = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuth();
 
-  // Guard: if accessed directly without state, redirect away
+  // Guard: if accessed directly without state, redirect cleanly
   useEffect(() => {
-    if (!state?.audit) navigate('/audits', { replace: true });
-  }, [state, navigate]);
+    if (!state?.audit) navigate(user ? '/audits' : '/login', { replace: true });
+  }, [state, navigate, user]);
 
   if (!state?.audit) return null;
 
@@ -92,18 +94,31 @@ export default function AuditSuccess() {
 
         {isNeedAction && (
           <div className="alert alert-warning small">
-            <strong>⚠️ Corrective action required.</strong> A supervisor has been notified and will review the non-compliant items.
+            <strong>⚠️ Corrective action required.</strong> This audit has been flagged for supervisor review in Open Issues.
           </div>
         )}
 
         {/* CTA buttons */}
         <div className="d-grid gap-2">
-          <Link to="/scan" className="btn btn-danger btn-lg fw-semibold">
-            🚑 Start Another Audit
-          </Link>
-          <Link to="/audits" className="btn btn-outline-secondary">
-            View Audit Log
-          </Link>
+          {user ? (
+            <>
+              <Link to="/scan" className="btn btn-danger btn-lg fw-semibold">
+                🚑 Start Another Audit
+              </Link>
+              <Link to="/audits" className="btn btn-outline-secondary">
+                View Audit Log
+              </Link>
+            </>
+          ) : (
+            <>
+              <Link to="/login?returnTo=%2Fscan" className="btn btn-danger btn-lg fw-semibold">
+                🔐 Sign In to Start Another Audit
+              </Link>
+              <Link to="/login?returnTo=%2Faudits" className="btn btn-outline-secondary">
+                Sign In to View Audit Log
+              </Link>
+            </>
+          )}
         </div>
       </div>
     </div>

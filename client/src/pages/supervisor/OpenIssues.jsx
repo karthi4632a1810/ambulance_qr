@@ -94,7 +94,8 @@ export default function OpenIssues() {
               <p className="text-muted">No open corrective actions. Keep up the good work!</p>
             </div>
           ) : (
-            <div style={{
+            <>
+            <div className="d-none d-md-block" style={{
               background: 'var(--card-bg)',
               borderRadius: 'var(--radius-md)',
               border: '1px solid var(--card-border)',
@@ -121,6 +122,7 @@ export default function OpenIssues() {
                       const openIssues = action.issues.filter((i) => i.status === 'OPEN');
                       const openCount = openIssues.length;
                       const ageColor = ageBadgeColor(action.createdAt);
+                      const ageTextClass = ageColor === 'danger' ? 'text-white' : 'text-dark';
                       const complianceScore = audit?.complianceScore ?? 0;
                       const complianceClass = complianceScore >= 80 ? 'success' : complianceScore >= 50 ? 'warning' : 'danger';
 
@@ -146,7 +148,7 @@ export default function OpenIssues() {
                             </div>
                           </td>
                           <td>
-                            <span className={`badge bg-${ageColor} text-dark`} style={{ fontSize: '.75rem' }}>
+                            <span className={`badge bg-${ageColor} ${ageTextClass}`} style={{ fontSize: '.75rem' }}>
                               {ageLabel(action.createdAt)}
                             </span>
                           </td>
@@ -162,22 +164,26 @@ export default function OpenIssues() {
                             </span>
                           </td>
                           <td>
-                            <div style={{ display: 'flex', gap: '.35rem', flexWrap: 'wrap' }}>
-                              <Link
-                                to={`/supervisor/actions/${audit?._id}`}
-                                className="btn btn-warning btn-sm fw-semibold"
-                                style={{ fontSize: '.75rem' }}
-                              >
-                                ⚠️ Resolve
-                              </Link>
-                              <Link
-                                to={`/audits/${audit?._id}`}
-                                className="btn btn-outline-secondary btn-sm"
-                                style={{ fontSize: '.75rem' }}
-                              >
-                                View Audit
-                              </Link>
-                            </div>
+                            {audit?._id ? (
+                              <div style={{ display: 'flex', gap: '.35rem', flexWrap: 'wrap' }}>
+                                <Link
+                                  to={`/supervisor/actions/${audit._id}`}
+                                  className="btn btn-warning btn-sm fw-semibold"
+                                  style={{ fontSize: '.75rem' }}
+                                >
+                                  ⚠️ Resolve
+                                </Link>
+                                <Link
+                                  to={`/audits/${audit._id}`}
+                                  className="btn btn-outline-secondary btn-sm"
+                                  style={{ fontSize: '.75rem' }}
+                                >
+                                  View Audit
+                                </Link>
+                              </div>
+                            ) : (
+                              <span className="small text-muted">Audit missing</span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -186,6 +192,57 @@ export default function OpenIssues() {
                 </table>
               </div>
             </div>
+
+            {/* Mobile: stacked cards */}
+            <div className="d-md-none d-flex flex-column gap-3">
+              {sorted.map((action) => {
+                const audit = action.tripAuditId;
+                const openIssues = action.issues.filter((i) => i.status === 'OPEN');
+                const ageColor = ageBadgeColor(action.createdAt);
+                const ageTextClass = ageColor === 'danger' ? 'text-white' : 'text-dark';
+                const complianceScore = audit?.complianceScore ?? 0;
+                const complianceClass = complianceScore >= 80 ? 'success' : complianceScore >= 50 ? 'warning' : 'danger';
+
+                return (
+                  <div key={action._id} className="card border-0 shadow-sm">
+                    <div className="card-body">
+                      <div className="d-flex justify-content-between align-items-center mb-2">
+                        <strong className="text-danger">{audit?.ambulanceNumberPlate ?? '—'}</strong>
+                        <span className={`badge bg-${ageColor} ${ageTextClass}`}>
+                          {ageLabel(action.createdAt)}
+                        </span>
+                      </div>
+                      <div className="d-flex flex-wrap gap-2 small text-muted mb-2">
+                        <span className="badge bg-dark">{audit?.ambulanceType ?? '—'}</span>
+                        <span>{audit?.emtUserId?.name ?? '—'}</span>
+                        <span className={`fw-bold text-${complianceClass}`}>{complianceScore}%</span>
+                      </div>
+                      <div className="small mb-3">
+                        {openIssues.slice(0, 2).map((issue) => (
+                          <div key={issue.key} className="text-truncate">• {issue.issueText}</div>
+                        ))}
+                        {openIssues.length > 2 && (
+                          <div className="text-muted">+{openIssues.length - 2} more open issue(s)</div>
+                        )}
+                      </div>
+                      {audit?._id ? (
+                        <div className="d-flex gap-2">
+                          <Link to={`/supervisor/actions/${audit._id}`} className="btn btn-warning btn-sm fw-semibold flex-grow-1">
+                            Resolve
+                          </Link>
+                          <Link to={`/audits/${audit._id}`} className="btn btn-outline-secondary btn-sm">
+                            Audit
+                          </Link>
+                        </div>
+                      ) : (
+                        <span className="small text-muted">Audit missing</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            </>
           )}
         </>
       )}

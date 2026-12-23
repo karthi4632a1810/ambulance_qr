@@ -22,14 +22,32 @@ const checklistTemplateSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     version: { type: Number, required: true, default: 1 },
     isActive: { type: Boolean, default: false },
-    questions: { type: [questionSchema], validate: [(v) => v.length > 0, 'At least one question is required'] },
+    questions: {
+      type: [questionSchema],
+      validate: [
+        {
+          validator: (v) => Array.isArray(v) && v.length > 0,
+          message: 'At least one question is required',
+        },
+        {
+          validator: (v) => {
+            const keys = v.map((q) => q.key);
+            return new Set(keys).size === keys.length;
+          },
+          message: 'Question keys must be unique within a template',
+        },
+      ],
+    },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }
 );
 
-// Only ONE active template per ambulance type (enforced in controller + this index)
-checklistTemplateSchema.index({ ambulanceType: 1, isActive: 1 });
+// Strictly enforce at most ONE active template per ambulance type at the DB level
+checklistTemplateSchema.index(
+  { ambulanceType: 1 },
+  { unique: true, partialFilterExpression: { isActive: true } }
+);
 checklistTemplateSchema.index({ ambulanceType: 1, version: 1 }, { unique: true });
 
 module.exports = mongoose.model('ChecklistTemplate', checklistTemplateSchema);

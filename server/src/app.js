@@ -1,8 +1,8 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const helmet = require('helmet');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
-const path = require('path');
 
 const apiRoutes = require('./routes/index');
 const errorHandler = require('./middleware/errorHandler');
@@ -10,21 +10,20 @@ const logger = require('./utils/logger');
 
 const app = express();
 
+// Behind nginx (Docker) — trust one proxy hop so rate limit sees the real client IP
+app.set('trust proxy', 1);
+
 // ── Security headers ────────────────────────────────────────────────────────
 app.use(helmet());
 
 // ── CORS ────────────────────────────────────────────────────────────────────
+const isDev = process.env.NODE_ENV !== 'production';
 const allowedOrigins = [
   process.env.CLIENT_URL,
-  'http://localhost:5173',
-  'http://localhost',
-  'http://127.0.0.1:5173',
-  'http://127.0.0.1',
-  'http://192.168.1.25:5173',
-  'http://192.168.1.248:5173',
+  ...(isDev
+    ? ['http://localhost:5173', 'http://localhost', 'http://127.0.0.1:5173', 'http://127.0.0.1']
+    : []),
 ].filter(Boolean);
-
-const isDev = process.env.NODE_ENV !== 'production';
 
 app.use(
   cors({
@@ -58,14 +57,13 @@ app.use('/api', apiLimiter);
 app.use(express.json({ limit: '10kb' }));
 app.use(express.urlencoded({ extended: true, limit: '10kb' }));
 
-// ── Static uploads ────────────────────────────────────────────────────────────
-app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
-
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get('/health', (_req, res) => {
-  res.json({
-    success: true,
-    status: 'ok',
+  const dbReady = mongoose.connection.readyState === 1;
+  res.status(dbReady ? 200 : 503).json({
+    success: dbReady,
+    status: dbReady ? 'ok' : 'degraded',
+    db: dbReady ? 'connected' : 'disconnected',
     uptime: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
   });

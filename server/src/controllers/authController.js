@@ -1,4 +1,3 @@
-const crypto = require('crypto');
 const User = require('../models/User');
 const {
   generateAccessToken,
@@ -7,19 +6,22 @@ const {
   hashToken,
 } = require('../utils/tokenUtils');
 const logger = require('../utils/logger');
+const { recordSecurityEvent } = require('../utils/securityLog');
 
 /** Seed the first ADMIN or register subsequent users (ADMIN only). */
 const register = async (req, res, next) => {
   const totalUsers = await User.countDocuments();
+  const isBootstrap = totalUsers === 0;
 
-  // Bootstrap: allow first user creation without auth
-  if (totalUsers > 0 && (!req.user || req.user.role !== 'ADMIN')) {
+  // Bootstrap: allow first user creation without auth (always forced to ADMIN)
+  if (!isBootstrap && (!req.user || req.user.role !== 'ADMIN')) {
     const err = new Error('Only ADMIN can register new users');
     err.statusCode = 403;
     return next(err);
   }
 
   const { name, email, password, role, station } = req.body;
+  const assignedRole = isBootstrap ? 'ADMIN' : role;
 
   const existing = await User.findOne({ email });
   if (existing) {
@@ -28,21 +30,44 @@ const register = async (req, res, next) => {
     return next(err);
   }
 
-  const user = await User.create({ name, email, password, role, station });
-  logger.info({ userId: user._id, role: user.role }, 'New user registered');
+  const user = await User.create({ name, email, password, role: assignedRole, station });
+  logger.info({ userId: user._id, role: user.role, isBootstrap }, 'New user registered');
+  await recordSecurityEvent({
+    event: isBootstrap ? 'BOOTSTRAP_ADMIN_CREATED' : 'USER_REGISTERED',
+    req,
+    actor: req.user || user,
+    targetType: 'User',
+    targetId: user._id,
+    meta: { role: user.role },
+  });
   res.status(201).json({ success: true, user });
 };
 
 const login = async (req, res, next) => {
   const { email, password } = req.body;
 
-  const user = await User.findOne({ email }).select('+refreshTokenHash');
+  const user = await User.findOne({ email }).select('+password +refreshTokenHash');
   if (!user || !(await user.comparePassword(password))) {
+    await recordSecurityEvent({
+      event: 'LOGIN_FAILED',
+      req,
+      actor: user || null,
+      targetType: 'User',
+      targetId: user?._id || null,
+      meta: { reason: user ? 'bad_password' : 'unknown_user' },
+    });
     const err = new Error('Invalid email or password');
     err.statusCode = 401;
     return next(err);
   }
   if (!user.isActive) {
+    await recordSecurityEvent({
+      event: 'LOGIN_BLOCKED_INACTIVE',
+      req,
+      actor: user,
+      targetType: 'User',
+      targetId: user._id,
+    });
     const err = new Error('Account has been deactivated');
     err.statusCode = 403;
     return next(err);
@@ -55,6 +80,13 @@ const login = async (req, res, next) => {
   await user.save({ validateBeforeSave: false });
 
   logger.info({ userId: user._id }, 'User logged in');
+  await recordSecurityEvent({
+    event: 'LOGIN_SUCCESS',
+    req,
+    actor: user,
+    targetType: 'User',
+    targetId: user._id,
+  });
   res.json({ success: true, accessToken, refreshToken, user });
 };
 
@@ -77,10 +109,32 @@ const refresh = async (req, res, next) => {
     return next(err);
   }
 
+  if (!user.isActive) {
+    user.refreshTokenHash = null;
+    await user.save({ validateBeforeSave: false });
+    await recordSecurityEvent({
+      event: 'REFRESH_BLOCKED_INACTIVE',
+      req,
+      actor: user,
+      targetType: 'User',
+      targetId: user._id,
+    });
+    const err = new Error('Account has been deactivated');
+    err.statusCode = 403;
+    return next(err);
+  }
+
   if (user.refreshTokenHash !== hashToken(refreshToken)) {
     // Possible token reuse attack — invalidate session
     user.refreshTokenHash = null;
     await user.save({ validateBeforeSave: false });
+    await recordSecurityEvent({
+      event: 'REFRESH_TOKEN_REUSE_DETECTED',
+      req,
+      actor: user,
+      targetType: 'User',
+      targetId: user._id,
+    });
     const err = new Error('Refresh token reuse detected — session revoked');
     err.statusCode = 401;
     return next(err);
@@ -99,6 +153,12 @@ const refresh = async (req, res, next) => {
 const logout = async (req, res) => {
   if (req.user) {
     await User.findByIdAndUpdate(req.user._id, { refreshTokenHash: null });
+    await recordSecurityEvent({
+      event: 'LOGOUT',
+      req,
+      targetType: 'User',
+      targetId: req.user._id,
+    });
   }
   res.json({ success: true, message: 'Logged out successfully' });
 };
@@ -113,16 +173,32 @@ const listUsers = async (req, res) => {
 };
 
 const toggleUserStatus = async (req, res, next) => {
-  const user = await User.findByIdAndUpdate(
-    req.params.id,
-    { isActive: req.body.isActive },
-    { new: true }
-  );
+  const { isActive } = req.body;
+
+  // Prevent admins from locking themselves out
+  if (!isActive && String(req.params.id) === String(req.user._id)) {
+    const err = new Error('You cannot deactivate your own account');
+    err.statusCode = 400;
+    return next(err);
+  }
+
+  const update = isActive
+    ? { isActive: true }
+    : { isActive: false, refreshTokenHash: null };
+
+  const user = await User.findByIdAndUpdate(req.params.id, update, { new: true });
   if (!user) {
     const err = new Error('User not found');
     err.statusCode = 404;
     return next(err);
   }
+
+  await recordSecurityEvent({
+    event: isActive ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+    req,
+    targetType: 'User',
+    targetId: user._id,
+  });
   res.json({ success: true, user });
 };
 

@@ -34,4 +34,25 @@ const protect = asyncHandler(async (req, _res, next) => {
   next();
 });
 
-module.exports = { protect };
+/**
+ * Attaches req.user when a valid Bearer token is sent, but lets
+ * anonymous requests through (needed for first-admin bootstrap).
+ */
+const protectOptional = asyncHandler(async (req, _res, next) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    req.user = null;
+    return next();
+  }
+
+  try {
+    const decoded = verifyAccessToken(authHeader.split(' ')[1]);
+    const user = await User.findById(decoded.id).select('-password -refreshTokenHash');
+    req.user = user && user.isActive ? user : null;
+  } catch {
+    req.user = null;
+  }
+  next();
+});
+
+module.exports = { protect, protectOptional };

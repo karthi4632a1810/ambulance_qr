@@ -17,35 +17,42 @@ const uploadFile = async (file) => {
 };
 
 /* ── Evidence upload sub-component ───────────────────────────────────────── */
-function EvidenceField({ questionKey, value, onChange }) {
+function EvidenceField({ label, required = false, value, onChange, onUploadingChange }) {
+  const toast = useToast();
   const [uploading, setUploading] = useState(false);
 
   const handleFile = async (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
+    onUploadingChange?.(1);
     try {
       const url = await uploadFile(file);
       onChange(url);
-    } catch {
-      alert('Upload failed. Please retry.');
+      toast('Evidence photo uploaded', 'success');
+    } catch (err) {
+      toast(err.response?.data?.message || 'Upload failed. Please retry.', 'error');
+      e.target.value = '';
     } finally {
       setUploading(false);
+      onUploadingChange?.(-1);
     }
   };
 
   return (
     <div className="mt-2 p-2 bg-danger bg-opacity-10 rounded border border-danger border-opacity-25">
       <label className="form-label text-danger small fw-semibold mb-1">
-        Evidence photo for NO answer (optional)
+        {required && <span className="me-1">*</span>}
+        {label}
       </label>
       <input
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp"
         className="form-control form-control-sm"
         onChange={handleFile}
         disabled={uploading}
       />
+      <div className="form-text text-muted">Max 5 MB · JPG, PNG, WEBP</div>
       {uploading && <div className="form-text text-muted mt-1">⏳ Uploading…</div>}
       {value && !uploading && (
         <div className="form-text text-success mt-1 fw-semibold">✅ Evidence uploaded</div>
@@ -55,14 +62,16 @@ function EvidenceField({ questionKey, value, onChange }) {
 }
 
 /* ── Question renderer ────────────────────────────────────────────────────── */
-function QuestionField({ q, register, control, setValue, index }) {
+function QuestionField({ q, register, control, setValue, index, onUploadingChange }) {
   const responseValue = useWatch({ control, name: `resp_${q.key}` });
   const evidenceValue = useWatch({ control, name: `ev_${q.key}` });
 
   const showEvidence =
     q.type === 'YESNO' && q.requiresEvidenceIfNo && responseValue === 'NO';
 
-  const isAnswered = responseValue !== undefined && responseValue !== '' && responseValue !== null;
+  const isAnswered = q.type === 'PHOTO'
+    ? Boolean(evidenceValue)
+    : responseValue !== undefined && responseValue !== '' && responseValue !== null;
   const isNonCompliant = q.type === 'YESNO' && responseValue === 'NO';
 
   return (
@@ -123,17 +132,20 @@ function QuestionField({ q, register, control, setValue, index }) {
 
         {q.type === 'PHOTO' && (
           <EvidenceField
-            questionKey={q.key}
+            label={q.required ? 'Photo evidence (required)' : 'Photo evidence (optional)'}
+            required={q.required}
             value={evidenceValue}
             onChange={(url) => setValue(`ev_${q.key}`, url)}
+            onUploadingChange={onUploadingChange}
           />
         )}
 
         {showEvidence && (
           <EvidenceField
-            questionKey={q.key}
+            label="Evidence photo for NO answer (optional)"
             value={evidenceValue}
             onChange={(url) => setValue(`ev_${q.key}`, url)}
+            onUploadingChange={onUploadingChange}
           />
         )}
       </div>
@@ -173,7 +185,11 @@ export default function AuditFill() {
   const [resolveData, setResolveData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadingCount, setUploadingCount] = useState(0);
   const [error, setError] = useState('');
+
+  const handleUploadingChange = (delta) =>
+    setUploadingCount((c) => Math.max(0, c + delta));
 
   const { register, handleSubmit, control, setValue, watch } = useForm();
 
@@ -192,6 +208,9 @@ export default function AuditFill() {
     return resolveData.template.questions
       .filter((q) => q.required)
       .filter((q) => {
+        if (q.type === 'PHOTO') {
+          return Boolean(allValues[`ev_${q.key}`]);
+        }
         const v = allValues[`resp_${q.key}`];
         return v !== undefined && v !== '' && v !== null;
       }).length;
@@ -341,6 +360,7 @@ export default function AuditFill() {
                     control={control}
                     setValue={setValue}
                     index={idx}
+                    onUploadingChange={handleUploadingChange}
                   />
                 ))}
               </div>
@@ -350,11 +370,13 @@ export default function AuditFill() {
               <button
                 type="submit"
                 className="btn btn-danger px-5 fw-bold py-2"
-                disabled={submitting}
+                disabled={submitting || uploadingCount > 0}
               >
                 {submitting
                   ? <><span className="spinner-border spinner-border-sm me-2" />Submitting…</>
-                  : '✅ Submit Audit'}
+                  : uploadingCount > 0
+                    ? <><span className="spinner-border spinner-border-sm me-2" />Waiting for upload…</>
+                    : '✅ Submit Audit'}
               </button>
               <button
                 type="button"

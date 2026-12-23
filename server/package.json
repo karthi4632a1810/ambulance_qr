@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
+    "test": "node --test",
     "seed": "node src/seed.js",
     "seed:fresh": "node src/seed.js --fresh",
     "migrate-to-atlas": "node scripts/migrate-to-atlas.js"

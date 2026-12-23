@@ -5,6 +5,7 @@ import { z } from 'zod';
 import api from '../../api/axios';
 import Spinner from '../../components/Spinner';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 
 /* ── Constants: one color per role everywhere (filters, badges, avatars) ───────── */
 const ROLES = ['EMT', 'SUPERVISOR', 'ADMIN', 'ASSESSOR_VIEW'];
@@ -18,11 +19,11 @@ const ROLE_META = {
 
 /* ── Zod schema ─────────────────────────────────────────────────────────────── */
 const schema = z.object({
-  name:     z.string().min(2, 'Name required'),
-  email:    z.string().email('Invalid email'),
-  password: z.string().min(6, 'Minimum 6 characters'),
+  name:     z.string().trim().min(2, 'Name required'),
+  email:    z.string().trim().email('Invalid email'),
+  password: z.string().min(8, 'Minimum 8 characters'),
   role:     z.enum(ROLES, { required_error: 'Select a role' }),
-  station:  z.string().optional(),
+  station:  z.string().trim().optional(),
 });
 
 /* ── Avatar (uses role color only so it matches badge and filter) ────────────── */
@@ -69,7 +70,11 @@ function CreateUserForm({ onSuccess, horizontal = false }) {
       reset();
       onSuccess?.();
     } catch (e) {
-      toast(e.response?.data?.message || 'Registration failed', 'error');
+      const msg =
+        e.response?.data?.errors?.map((x) => x.message).join('; ') ||
+        e.response?.data?.message ||
+        'Registration failed';
+      toast(msg, 'error');
     }
   };
 
@@ -117,7 +122,7 @@ function CreateUserForm({ onSuccess, horizontal = false }) {
       <form onSubmit={handleSubmit(onSubmit)} noValidate style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: '.75rem 1rem' }}>
         {field('Name', 'name', 'text', 'e.g. John Doe')}
         {field('Email', 'email', 'email', 'user@example.com')}
-        {field('Password', 'password', 'password', 'Min 6')}
+        {field('Password', 'password', 'password', 'Min 8')}
         {roleDropdown}
         {field('Station', 'station', 'text', 'e.g. HQ', false)}
         <button
@@ -143,7 +148,7 @@ function CreateUserForm({ onSuccess, horizontal = false }) {
     <form onSubmit={handleSubmit(onSubmit)} noValidate>
       {field('Full Name', 'name', 'text', 'e.g. John Doe')}
       {field('Email Address', 'email', 'email', 'user@ambuqr.com')}
-      {field('Password', 'password', 'password', 'Minimum 6 characters')}
+      {field('Password', 'password', 'password', 'Minimum 8 characters')}
       {roleDropdown}
       {field('Station', 'station', 'text', 'e.g. HQ, North, South', false)}
       <button
@@ -166,6 +171,7 @@ function CreateUserForm({ onSuccess, horizontal = false }) {
 
 /* ── Main Page ──────────────────────────────────────────────────────────────── */
 export default function UserManagement() {
+  const { user: currentUser } = useAuth();
   const toast = useToast();
   const [users, setUsers]     = useState([]);
   const [loading, setLoading] = useState(true);
@@ -185,6 +191,10 @@ export default function UserManagement() {
   useEffect(() => { fetchUsers(); }, [fetchUsers]);
 
   const handleToggle = async (user) => {
+    if (user._id === currentUser?._id && user.isActive) {
+      toast('You cannot deactivate your own account', 'warning');
+      return;
+    }
     setToggling(user._id);
     try {
       await api.patch(`/auth/users/${user._id}/status`, { isActive: !user.isActive });

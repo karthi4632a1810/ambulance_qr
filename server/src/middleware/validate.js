@@ -16,4 +16,21 @@ const validate = (schema) => (req, res, next) => {
   next();
 };
 
-module.exports = { validate };
+/**
+ * Validates req.query against the given Zod schema to prevent NoSQL operator
+ * injection (e.g. "?status[$ne]=CLOSED") and malformed array/type crashes.
+ */
+const validateQuery = (schema) => (req, res, next) => {
+  const result = schema.safeParse(req.query);
+  if (!result.success) {
+    const errors = result.error.errors.map((e) => ({
+      field: e.path.join('.'),
+      message: e.message,
+    }));
+    return res.status(400).json({ success: false, message: 'Invalid query parameters', errors });
+  }
+  req.query = result.data;
+  next();
+};
+
+module.exports = { validate, validateQuery };

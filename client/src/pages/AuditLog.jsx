@@ -14,25 +14,47 @@ export default function AuditLog() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState({ status: '', numberPlate: '', from: '', to: '' });
+  const [debouncedPlate, setDebouncedPlate] = useState('');
 
-  const fetchAudits = useCallback(() => {
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedPlate(filter.numberPlate.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [filter.numberPlate]);
+
+  const fetchAudits = useCallback((signal) => {
+    if (filter.from && filter.to && filter.from > filter.to) {
+      setError('From date cannot be after To date.');
+      setLoading(false);
+      return;
+    }
+
     const params = { page, limit: PAGE_SIZE };
-    if (filter.status)      params.status      = filter.status;
-    if (filter.numberPlate) params.numberPlate = filter.numberPlate;
-    if (filter.from)        params.from        = filter.from;
-    if (filter.to)          params.to          = filter.to;
+    if (filter.status)  params.status      = filter.status;
+    if (debouncedPlate) params.numberPlate = debouncedPlate;
+    if (filter.from)    params.from        = filter.from;
+    if (filter.to)      params.to          = filter.to;
 
+    setError('');
     setLoading(true);
-    api.get('/audits', { params })
+    api.get('/audits', { params, signal })
       .then(({ data }) => {
         setAudits(data.audits || []);
         setTotal(data.total || 0);
       })
-      .catch((e) => setError(e.response?.data?.message || 'Failed to load audits'))
-      .finally(() => setLoading(false));
-  }, [filter, page]);
+      .catch((e) => {
+        if (e.code === 'ERR_CANCELED') return;
+        setError(e.response?.data?.message || 'Failed to load audits');
+      })
+      .finally(() => {
+        if (!signal?.aborted) setLoading(false);
+      });
+  }, [filter.status, filter.from, filter.to, debouncedPlate, page]);
 
-  useEffect(() => { fetchAudits(); }, [fetchAudits]);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchAudits(controller.signal);
+    return () => controller.abort();
+  }, [fetchAudits]);
 
   const setF = (key, value) => {
     setPage(1);   // reset to first page on filter change
@@ -157,7 +179,9 @@ export default function AuditLog() {
                     ) : audits.map((a) => (
                       <tr key={a._id}>
                         <td style={{ fontSize: '.8125rem', color: 'var(--sidebar-text-dim)', whiteSpace: 'nowrap' }}>
-                          {a.submittedAt ? new Date(a.submittedAt).toLocaleDateString() : '—'}
+                          {a.submittedAt
+                            ? new Date(a.submittedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })
+                            : '—'}
                         </td>
                         <td style={{ fontWeight: 600, color: 'var(--primary-dark)' }}>{a.ambulanceNumberPlate}</td>
                         <td>
@@ -213,7 +237,11 @@ export default function AuditLog() {
                         </span>
                       </div>
                       <div className="audit-log-card-meta">
-                        <span>{a.submittedAt ? new Date(a.submittedAt).toLocaleDateString() : '—'}</span>
+                        <span>
+                          {a.submittedAt
+                            ? new Date(a.submittedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })
+                            : '—'}
+                        </span>
                         <span className="audit-log-type-badge">{a.ambulanceType}</span>
                         {!hasRole('EMT') && a.emtUserId?.name && (
                           <span className="audit-log-card-emt">{a.emtUserId.name}</span>

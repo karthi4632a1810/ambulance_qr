@@ -40,7 +40,23 @@ const templateSchema = z.object({
   ambulanceType: z.enum(TYPES, { required_error: 'Pick an ambulance type' }),
   name: z.string().min(2, 'Template name required'),
   version: z.coerce.number().int().positive().default(1),
-  questions: z.array(questionSchema).min(1, 'Add at least one question'),
+  questions: z
+    .array(questionSchema)
+    .min(1, 'Add at least one question')
+    .superRefine((questions, ctx) => {
+      const seen = new Set();
+      questions.forEach((q, idx) => {
+        const key = (q.key || '').trim();
+        if (key && seen.has(key)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Duplicate key '${key}'`,
+            path: [idx, 'key'],
+          });
+        }
+        seen.add(key);
+      });
+    }),
 });
 
 /* ── Helpers ───────────────────────────────────────────────────────────────── */
@@ -177,12 +193,17 @@ function Step1({ register, errors, watch, setValue, editTemplate }) {
 /* ═══════════════════════════════════════════════════════════════════════════
    STEP 2 — Question Builder
 ═══════════════════════════════════════════════════════════════════════════ */
-function QuestionCard({ index, total, field, control, register, remove, move, errors }) {
+function QuestionCard({ index, total, control, register, setValue, remove, move, errors }) {
   const qType = useWatch({ control, name: `questions.${index}.type` });
   const label = useWatch({ control, name: `questions.${index}.label` });
+  const currentKey = useWatch({ control, name: `questions.${index}.key` });
   const err = errors?.questions?.[index];
   const [expanded, setExpanded] = useState(true);
+  const [keyTouched, setKeyTouched] = useState(() => Boolean(currentKey));
   const m = Q_META[qType] || Q_META.YESNO;
+
+  const labelReg = register(`questions.${index}.label`);
+  const keyReg = register(`questions.${index}.key`);
 
   return (
     <div style={{
@@ -195,19 +216,20 @@ function QuestionCard({ index, total, field, control, register, remove, move, er
     }}>
       {/* Card Header */}
       <div
-        onClick={() => setExpanded((v) => !v)}
         style={{
-          padding: '.8rem 1rem', cursor: 'pointer',
+          padding: '.8rem 1rem',
           display: 'flex', alignItems: 'center', gap: '.75rem',
           background: expanded ? `${m.bg}` : '#fafafa',
           borderBottom: expanded ? `1px solid ${m.color}22` : 'none',
           transition: 'background .2s',
         }}
       >
-        {/* Drag handles */}
+        {/* Reorder buttons */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 0 }}>
           <button
-            type="button" onClick={(e) => { e.stopPropagation(); move(index, index - 1); }}
+            type="button"
+            aria-label={`Move question ${index + 1} up`}
+            onClick={() => move(index, index - 1)}
             disabled={index === 0}
             style={{
               width: 22, height: 22, borderRadius: 6, border: '1px solid #e5e7eb',
@@ -218,7 +240,9 @@ function QuestionCard({ index, total, field, control, register, remove, move, er
             }}
           >▲</button>
           <button
-            type="button" onClick={(e) => { e.stopPropagation(); move(index, index + 1); }}
+            type="button"
+            aria-label={`Move question ${index + 1} down`}
+            onClick={() => move(index, index + 1)}
             disabled={index === total - 1}
             style={{
               width: 22, height: 22, borderRadius: 6, border: '1px solid #e5e7eb',
@@ -230,38 +254,48 @@ function QuestionCard({ index, total, field, control, register, remove, move, er
           >▼</button>
         </div>
 
-        <span style={{
-          width: 24, height: 24, borderRadius: '50%', flexShrink: 0,
-          background: m.color, color: '#fff',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontWeight: 900, fontSize: '.7rem',
-        }}>
-          {index + 1}
-        </span>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+          style={{
+            flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: '.75rem',
+            background: 'transparent', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer',
+          }}
+        >
+          <span style={{
+            width: 24, height: 24, borderRadius: '50%', flexShrink: 0,
+            background: m.color, color: '#fff',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontWeight: 900, fontSize: '.7rem',
+          }}>
+            {index + 1}
+          </span>
 
-        <span style={{ fontSize: '1.1rem', flexShrink: 0 }}>{m.emoji}</span>
+          <span style={{ fontSize: '1.1rem', flexShrink: 0 }}>{m.emoji}</span>
 
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 700, fontSize: '.875rem', color: label ? '#111' : '#9ca3af', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {label || 'Untitled question…'}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: '.875rem', color: label ? '#111' : '#9ca3af', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {label || 'Untitled question…'}
+            </div>
+            <div style={{ fontSize: '.72rem', color: m.color, fontWeight: 600 }}>{m.label}</div>
           </div>
-          <div style={{ fontSize: '.72rem', color: m.color, fontWeight: 600 }}>{m.label}</div>
-        </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem', flexShrink: 0 }}>
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); remove(index); }}
-            style={{
-              padding: '.2rem .5rem', borderRadius: 6, border: '1px solid #fca5a5',
-              background: '#fef2f2', color: '#dc2626', fontSize: '.72rem',
-              fontWeight: 700, cursor: 'pointer',
-            }}
-          >
-            ✕
-          </button>
           <span style={{ color: '#9ca3af', fontSize: '.8rem' }}>{expanded ? '▴' : '▾'}</span>
-        </div>
+        </button>
+
+        <button
+          type="button"
+          aria-label={`Remove question ${index + 1}`}
+          onClick={() => remove(index)}
+          style={{
+            padding: '.2rem .5rem', borderRadius: 6, border: '1px solid #fca5a5',
+            background: '#fef2f2', color: '#dc2626', fontSize: '.72rem',
+            fontWeight: 700, cursor: 'pointer', flexShrink: 0,
+          }}
+        >
+          ✕
+        </button>
       </div>
 
       {/* Card Body */}
@@ -278,10 +312,14 @@ function QuestionCard({ index, total, field, control, register, remove, move, er
                 className={`form-control form-control-sm ${err?.key ? 'is-invalid' : ''}`}
                 placeholder="e.g. oxygen_level"
                 style={{ fontFamily: 'var(--font-mono)', fontSize: '.8rem' }}
-                {...register(`questions.${index}.key`)}
+                {...keyReg}
+                onChange={(e) => {
+                  setKeyTouched(true);
+                  keyReg.onChange(e);
+                }}
               />
               {err?.key && <div className="invalid-feedback" style={{ fontSize: '.72rem' }}>{err.key.message}</div>}
-              <div style={{ fontSize: '.7rem', color: '#9ca3af', marginTop: '.2rem' }}>Lowercase + underscores</div>
+              <div style={{ fontSize: '.7rem', color: '#9ca3af', marginTop: '.2rem' }}>Auto-generated from label (lowercase + underscores)</div>
             </div>
             {/* Question type — single clear dropdown with friendly labels */}
             <div>
@@ -321,7 +359,13 @@ function QuestionCard({ index, total, field, control, register, remove, move, er
               type="text"
               className={`form-control form-control-sm ${err?.label ? 'is-invalid' : ''}`}
               placeholder="Question displayed to the EMT during audit…"
-              {...register(`questions.${index}.label`)}
+              {...labelReg}
+              onChange={(e) => {
+                labelReg.onChange(e);
+                if (!keyTouched) {
+                  setValue(`questions.${index}.key`, slugify(e.target.value), { shouldValidate: false });
+                }
+              }}
             />
             {err?.label && <div className="invalid-feedback" style={{ fontSize: '.72rem' }}>{err.label.message}</div>}
           </div>
@@ -372,8 +416,9 @@ function QuestionCard({ index, total, field, control, register, remove, move, er
   );
 }
 
-function Step2({ fields, control, register, errors, append, remove, move }) {
+function Step2({ fields, control, register, setValue, errors, append, remove, move }) {
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const liveQuestions = useWatch({ control, name: 'questions' }) || [];
 
   const addQuestion = (type) => {
     const nextIndex = fields.length;
@@ -506,6 +551,7 @@ function Step2({ fields, control, register, errors, append, remove, move }) {
             padding: '.75rem .6rem',
           }}>
             {fields.map((q, index) => {
+              const live = liveQuestions[index] || q;
               const active = index === selectedIndex;
               return (
                 <button
@@ -535,10 +581,10 @@ function Step2({ fields, control, register, errors, append, remove, move }) {
                         color: active ? '#0f172a' : '#4b5563',
                         overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
                       }}>
-                        {q.label || 'Untitled question'}
+                        {live.label || 'Untitled question'}
                       </div>
                       <div style={{ fontSize: '.7rem', color: '#9ca3af' }}>
-                        {q.type} {q.required ? '• Required' : ''}
+                        {live.type} {live.required ? '• Required' : ''}
                       </div>
                     </div>
                   </div>
@@ -577,9 +623,9 @@ function Step2({ fields, control, register, errors, append, remove, move }) {
                 key={fields[selectedIndex].id}
                 index={selectedIndex}
                 total={fields.length}
-                field={fields[selectedIndex]}
                 control={control}
                 register={register}
+                setValue={setValue}
                 errors={errors}
                 remove={handleRemove}
                 move={handleMove}
@@ -698,7 +744,7 @@ function Step3({ watch }) {
                       <div style={{ display: 'flex', gap: '.5rem' }}>
                         <span style={{ padding: '.25rem .9rem', borderRadius: 8, border: '1.5px solid #16a34a', color: '#16a34a', fontSize: '.8rem', fontWeight: 700, background: '#f0fdf4' }}>YES</span>
                         <span style={{ padding: '.25rem .9rem', borderRadius: 8, border: '1.5px solid #e5e7eb', color: '#6b7280', fontSize: '.8rem', fontWeight: 700 }}>NO</span>
-                        {q.requiresEvidenceIfNo && <span style={{ fontSize: '.72rem', color: '#d97706', alignSelf: 'center' }}>Evidence mandatory if NO</span>}
+                        {q.requiresEvidenceIfNo && <span style={{ fontSize: '.72rem', color: '#d97706', alignSelf: 'center' }}>Evidence photo on NO (optional)</span>}
                       </div>
                     )}
                     {q.type === 'TEXT' && (
@@ -791,17 +837,26 @@ function TemplateWizard({ editTemplate, onSuccess, onCancel, initialType, initia
         order: i,
       }));
 
-      if (editTemplate) {
+      if (editTemplate && !editTemplate.isActive) {
         await api.put(`/templates/${editTemplate._id}`, { ...data, questions });
-        toast('Template updated successfully', 'success');
+        toast('Draft template updated successfully', 'success');
       } else {
         await api.post('/templates', { ...data, questions });
-        toast('Template created!', 'success');
+        toast(
+          editTemplate
+            ? `New version v${data.version} created — activate it when ready.`
+            : 'Template created!',
+          'success'
+        );
       }
       reset();
       onSuccess();
     } catch (e) {
-      toast(e.response?.data?.message || 'Save failed', 'error');
+      const msg =
+        e.response?.data?.errors?.map((x) => x.message).join('; ') ||
+        e.response?.data?.message ||
+        'Save failed';
+      toast(msg, 'error');
     }
   };
 
@@ -810,7 +865,9 @@ function TemplateWizard({ editTemplate, onSuccess, onCancel, initialType, initia
       <div className="admin-wizard-header">
         <div>
           <div style={{ color: 'rgba(255,255,255,.6)', fontSize: '.78rem', fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', marginBottom: '.2rem' }}>
-            {editTemplate ? 'Edit Template' : 'New Template'}
+            {editTemplate
+              ? (editTemplate.isActive ? `New Version (from v${editTemplate.version})` : 'Edit Draft Template')
+              : 'New Template'}
           </div>
           <h5 style={{ color: '#fff', fontWeight: 900, margin: 0, letterSpacing: '-.03em' }}>
             Checklist Template Builder
@@ -839,7 +896,7 @@ function TemplateWizard({ editTemplate, onSuccess, onCancel, initialType, initia
             <Step1 register={register} errors={errors} watch={watch} setValue={setValue} editTemplate={editTemplate} />
           )}
           {step === 1 && (
-            <Step2 fields={fields} control={control} register={register} errors={errors} append={append} remove={remove} move={move} />
+            <Step2 fields={fields} control={control} register={register} setValue={setValue} errors={errors} append={append} remove={remove} move={move} />
           )}
           {step === 2 && (
             <Step3 watch={watch} />
@@ -899,7 +956,9 @@ function TemplateWizard({ editTemplate, onSuccess, onCancel, initialType, initia
                   }}
                 >
                   {isSubmitting && <span className="spinner-border spinner-border-sm" style={{ width: 14, height: 14 }} />}
-                  {editTemplate ? '💾 Save Changes' : '🚀 Publish Template'}
+                  {editTemplate
+                    ? (editTemplate.isActive ? '🚀 Save New Version' : '💾 Save Draft Changes')
+                    : '🚀 Publish Template'}
                 </button>
               )}
             </div>

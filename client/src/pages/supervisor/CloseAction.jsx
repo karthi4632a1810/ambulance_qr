@@ -29,13 +29,14 @@ export default function CloseAction() {
   const { register, handleSubmit, formState: { isSubmitting } } = useForm();
 
   useEffect(() => {
-    Promise.all([
-      api.get(`/actions/audit/${auditId}`),
-      api.get(`/audits/${auditId}`),
-    ])
-      .then(([actRes, audRes]) => {
-        setAction(actRes.data.action);
-        setAudit(audRes.data.audit);
+    // GET /audits/:auditId already returns both { audit, correctiveAction }
+    api.get(`/audits/${auditId}`)
+      .then(({ data }) => {
+        setAudit(data.audit);
+        setAction(data.correctiveAction);
+        if (!data.correctiveAction) {
+          setError('No corrective action record found for this audit.');
+        }
       })
       .catch((e) => setError(e.response?.data?.message || 'Load failed'))
       .finally(() => setLoading(false));
@@ -61,9 +62,17 @@ export default function CloseAction() {
         .filter((i) => i.status === 'OPEN')
         .map((issue) => ({
           key: issue.key,
-          actionText: formData[`action_${issue.key}`] || '',
+          actionText: (formData[`action_${issue.key}`] || '').trim(),
           evidenceUrl: evidenceUrls[issue.key] || null,
         }));
+
+      const blank = issues.find((i) => !i.actionText);
+      if (blank) {
+        const msg = 'Please describe the corrective action taken for every open issue.';
+        setError(msg);
+        toast(msg, 'error');
+        return;
+      }
 
       const { data } = await api.put(`/actions/${auditId}/close`, { issues });
 
@@ -86,6 +95,8 @@ export default function CloseAction() {
 
   const openIssues = action.issues.filter((i) => i.status === 'OPEN');
   const closedIssues = action.issues.filter((i) => i.status === 'CLOSED');
+
+  const isUploadingAny = Object.values(uploading).some(Boolean);
 
   return (
     <div className="container">
@@ -180,9 +191,9 @@ export default function CloseAction() {
             )}
 
             {openIssues.length > 0 && (
-              <button type="submit" className="btn btn-warning fw-semibold px-5" disabled={isSubmitting}>
-                {isSubmitting && <span className="spinner-border spinner-border-sm me-2" />}
-                Submit Resolutions
+              <button type="submit" className="btn btn-warning fw-semibold px-5" disabled={isSubmitting || isUploadingAny}>
+                {(isSubmitting || isUploadingAny) && <span className="spinner-border spinner-border-sm me-2" />}
+                {isUploadingAny ? 'Waiting for upload…' : 'Submit Resolutions'}
               </button>
             )}
           </form>

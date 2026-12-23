@@ -57,7 +57,7 @@ const ROLE_META = {
   ASSESSOR_VIEW: { label: 'Assessor',      color: '#7c3aed' },
 };
 
-export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose, isMobile, onNavClick }) {
+export default function Sidebar({ mobileOpen, onMobileClose, isMobile, onNavClick }) {
   const { user, logout, hasRole } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
@@ -83,10 +83,9 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
     .filter((g) => g.items.length > 0);
 
   const rm = ROLE_META[user?.role] || ROLE_META.EMT;
-  /* Desktop: always full width. Mobile: overlay width. No collapsed state on desktop. */
   const W = isMobile ? 260 : 240;
   const showAsOverlay = isMobile && mobileOpen;
-  const showExpanded = !isMobile || mobileOpen; /* desktop always expanded; mobile shows labels when overlay open */
+  const showExpanded = !isMobile || mobileOpen;
 
   return (
     <>
@@ -182,12 +181,10 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
               <NavLink
                 key={item.to + group.label}
                 to={item.to}
-                title={collapsed ? item.label : undefined}
                 onClick={onNavClick}
                 className={({ isActive }) =>
                   [
                     'sidebar-link',
-                    collapsed && !isMobile && 'sidebar-link--collapsed',
                     isActive && 'sidebar-link--active',
                     isMobile && 'sidebar-link--touch',
                   ]
@@ -261,10 +258,10 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
 
       <div style={{
         borderTop: '1px solid #c5d0dc',
-        padding: (collapsed && !isMobile) ? '.6rem .5rem' : '.75rem 1rem',
+        padding: '.75rem 1rem',
         flexShrink: 0,
         display: 'flex', alignItems: 'center',
-        justifyContent: (collapsed && !isMobile) ? 'center' : 'space-between',
+        justifyContent: 'space-between',
         gap: '.5rem',
         background: 'var(--sidebar-header)',
       }}>
@@ -272,7 +269,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
           <>
             <div>
               <div style={{ fontSize: '11px', color: 'var(--sidebar-text-dim)', fontWeight: 600 }}>
-                Ambulance QR v1.0
+                Ambulance QR v2.0
               </div>
               <div style={{ fontSize: '12px', color: 'var(--sidebar-active-bg)', fontWeight: 600 }}>
                 {rm.label}

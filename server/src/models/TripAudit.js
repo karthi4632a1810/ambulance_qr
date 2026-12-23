@@ -25,8 +25,8 @@ const tripMetaSchema = new mongoose.Schema(
 
 const geoSchema = new mongoose.Schema(
   {
-    latitude: Number,
-    longitude: Number,
+    latitude: { type: Number, min: -90, max: 90 },
+    longitude: { type: Number, min: -180, max: 180 },
   },
   { _id: false }
 );
@@ -62,13 +62,15 @@ const tripAuditSchema = new mongoose.Schema(
       default: 'SUBMITTED',
       index: true,
     },
-    submittedAt: { type: Date },
+    submittedAt: { type: Date, default: Date.now },
     geo: { type: geoSchema, default: null },
   },
   { timestamps: true }
 );
 
-tripAuditSchema.index({ ambulanceNumberPlate: 1, createdAt: -1 });
-tripAuditSchema.index({ status: 1, createdAt: -1 });
+tripAuditSchema.index({ submittedAt: -1 });
+tripAuditSchema.index({ ambulanceNumberPlate: 1, submittedAt: -1 });
+tripAuditSchema.index({ status: 1, submittedAt: -1 });
+tripAuditSchema.index({ emtUserId: 1, submittedAt: -1 });
 
 module.exports = mongoose.model('TripAudit', tripAuditSchema);

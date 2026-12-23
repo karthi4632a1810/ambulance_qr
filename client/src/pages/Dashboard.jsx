@@ -54,33 +54,18 @@ export default function Dashboard() {
   const { user, hasRole } = useAuth();
   const [stats, setStats] = useState(null);
 
-  const canFetchCqi = hasRole('ADMIN', 'SUPERVISOR', 'ASSESSOR_VIEW');
-
   useEffect(() => {
-    const promises = [
-      api.get('/ambulances').catch(() => ({ data: { count: 0 } })),
-      api.get('/audits', { params: { limit: 1 } }).catch(() => ({ data: { total: 0 } })),
-      api.get('/audits', { params: { status: 'NEED_ACTION', limit: 1 } }).catch(() => ({ data: { total: 0 } })),
-    ];
-    if (canFetchCqi) {
-      promises.push(api.get('/reports/cqi').catch(() => ({ data: { summary: [] } })));
-    }
-
-    Promise.all(promises).then((results) => {
-      const [amb, audits, need] = results;
-      const cqi = canFetchCqi ? results[3] : { data: { summary: [] } };
-      const summaries = cqi?.data?.summary ?? [];
-      const avg = summaries.length
-        ? Math.round(summaries.reduce((s, x) => s + (x.avgScore ?? 0), 0) / summaries.length)
-        : 0;
-      setStats({
-        ambulances: amb?.data?.count ?? 0,
-        audits: audits?.data?.total ?? 0,
-        needAction: need?.data?.total ?? 0,
-        avgScore: avg,
+    const controller = new AbortController();
+    api.get('/dashboard/summary', { signal: controller.signal })
+      .then(({ data }) => {
+        setStats(data?.summary ?? { ambulances: 0, audits: 0, needAction: 0, avgScore: 0 });
+      })
+      .catch((err) => {
+        if (err.code === 'ERR_CANCELED') return;
+        setStats({ ambulances: 0, audits: 0, needAction: 0, avgScore: 0 });
       });
-    });
-  }, [canFetchCqi]);
+    return () => controller.abort();
+  }, []);
 
   const links = ROLE_QUICK_LINKS[user?.role] || ROLE_QUICK_LINKS.ASSESSOR_VIEW;
   const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening';

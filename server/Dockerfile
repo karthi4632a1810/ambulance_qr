@@ -17,7 +17,9 @@ COPY package*.json ./
 RUN npm ci --only=production
 
 COPY src ./src
-RUN mkdir -p uploads
+RUN mkdir -p uploads && chown -R node:node /app
+
+USER node
 
 EXPOSE 5000
 CMD ["node", "src/server.js"]

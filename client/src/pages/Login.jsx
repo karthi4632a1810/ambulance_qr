@@ -25,6 +25,15 @@ const FEATURES = [
   { icon: '⚠️', text: 'Corrective action tracking' },
 ];
 
+/** Allow only same-origin relative paths (reject "//evil.com", "\\", control chars, schemes). */
+function getSafeReturnTo(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\') || /[\x00-\x1f\x7f]/.test(raw)) {
+    return null;
+  }
+  return raw;
+}
+
 export default function Login() {
   const { user, login } = useAuth();
   const toast = useToast();
@@ -36,10 +45,10 @@ export default function Login() {
 
   const { register, handleSubmit, formState: { errors } } = useForm({
     resolver: zodResolver(schema),
-    defaultValues: { email: 'admin@ambuqr.com', password: 'Admin@123' },
+    defaultValues: { email: '', password: '' },
   });
 
-  const returnTo = searchParams.get('returnTo');
+  const returnTo = getSafeReturnTo(searchParams.get('returnTo'));
 
   // If already logged in and not coming from a protected page with returnTo,
   // send user to their role home instead of showing the login form again.
@@ -53,15 +62,15 @@ export default function Login() {
     try {
       setLoading(true);
       setError('');
-      const user = await login(data);
-      toast(`Welcome back, ${user.name}!`, 'success');
-      const from = location.state?.from?.pathname;
-      navigate(returnTo ? decodeURIComponent(returnTo) : from || ROLE_HOME[user.role] || '/audits', { replace: true });
+      const loggedInUser = await login(data);
+      toast(`Welcome back, ${loggedInUser.name}!`, 'success');
+      const from = getSafeReturnTo(location.state?.from?.pathname);
+      navigate(returnTo || from || ROLE_HOME[loggedInUser.role] || '/audits', { replace: true });
     } catch (err) {
       let msg = err.response?.data?.message;
       if (!msg) {
         msg = (err.code === 'ERR_NETWORK' || err.message?.toLowerCase().includes('network'))
-          ? 'Cannot reach server. Is the API running on port 5000?'
+          ? 'Cannot reach the server. Please check your connection and try again.'
           : 'Login failed. Check your credentials.';
       }
       setError(msg);
@@ -194,21 +203,26 @@ export default function Login() {
             </p>
           </div>
 
-          {/* Demo credentials — all roles */}
-          <div style={{
-            marginTop: '1rem', padding: '.85rem 1rem',
-            background: 'rgba(29,78,216,.06)', borderRadius: 12,
-            border: '1px solid rgba(29,78,216,.15)', fontSize: '.75rem', color: '#475569',
-            lineHeight: 1.6,
-          }}>
-            <strong style={{ color: '#1d4ed8' }}>Demo logins</strong>
-            <div style={{ marginTop: '.4rem' }}>
-              <div>Admin: admin@ambuqr.com / Admin@123</div>
-              <div>Supervisor: sup.ali@ambuqr.com or sup.nisa@ambuqr.com / Super@123</div>
-              <div>EMT: emt.karim@ambuqr.com or emt.farid@ambuqr.com or emt.layla@ambuqr.com / Emt@1234</div>
-              <div>Auditor (Assessor): assessor@ambuqr.com / View@1234</div>
+          {/* Demo credentials — shown only in development builds */}
+          {import.meta.env.DEV && (
+            <div style={{
+              marginTop: '1rem', padding: '.85rem 1rem',
+              background: 'rgba(29,78,216,.06)', borderRadius: 12,
+              border: '1px solid rgba(29,78,216,.15)', fontSize: '.75rem', color: '#475569',
+              lineHeight: 1.6,
+            }}>
+              <strong style={{ color: '#1d4ed8' }}>Dev demo accounts</strong>
+              <div style={{ marginTop: '.4rem' }}>
+                <div>Admin: admin@ambuqr.com</div>
+                <div>Supervisor: sup.ali@ambuqr.com / sup.nisa@ambuqr.com</div>
+                <div>EMT: emt.karim@ambuqr.com / emt.farid@ambuqr.com / emt.layla@ambuqr.com</div>
+                <div>Assessor: assessor@ambuqr.com</div>
+                <div style={{ color: '#64748b', marginTop: '.25rem' }}>
+                  See <code>server/src/seed.js</code> for local seeded passwords.
+                </div>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

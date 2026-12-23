@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import api, { getApiBaseUrl } from '../../api/axios';
+import api from '../../api/axios';
 import Spinner from '../../components/Spinner';
+import { useToast } from '../../context/ToastContext';
 
 const STATUS_COLOR = { SUBMITTED: 'info', NEED_ACTION: 'warning', CLOSED: 'success' };
-const API_BASE = getApiBaseUrl();
 
 /* ── Stat card ────────────────────────────────────────────────────────────── */
 function StatCard({ label, value, sub, color = 'primary', icon }) {
@@ -36,24 +36,26 @@ function ScoreBar({ score }) {
 }
 
 export default function CQIReport() {
+  const toast = useToast();
   const [filters, setFilters] = useState({ from: '', to: '', numberPlate: '', status: '' });
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState('');
   const [error, setError] = useState('');
 
-  const buildParams = useCallback(() => {
-    const p = new URLSearchParams();
-    if (filters.from) p.set('from', filters.from);
-    if (filters.to) p.set('to', filters.to);
-    if (filters.numberPlate) p.set('numberPlate', filters.numberPlate);
-    if (filters.status) p.set('status', filters.status);
-    return p.toString();
+  const buildFilterObj = useCallback(() => {
+    const params = {};
+    if (filters.from) params.from = filters.from;
+    if (filters.to) params.to = filters.to;
+    if (filters.numberPlate) params.numberPlate = filters.numberPlate.trim();
+    if (filters.status) params.status = filters.status;
+    return params;
   }, [filters]);
 
   const fetchReport = useCallback(() => {
     setLoading(true);
     setError('');
-    api.get(`/reports/cqi?${buildParams()}`)
+    api.get('/reports/cqi', { params: buildFilterObj() })
       .then(({ data: res }) => setData({
         ...res,
         summary: Array.isArray(res?.summary) ? res.summary : [],
@@ -61,18 +63,45 @@ export default function CQIReport() {
       }))
       .catch((e) => setError(e.response?.data?.message || 'Failed to load report'))
       .finally(() => setLoading(false));
-  }, [buildParams]);
+  }, [buildFilterObj]);
 
   useEffect(() => { fetchReport(); }, []);
 
-  const downloadExcel = () => {
-    const token = localStorage.getItem('accessToken');
-    window.open(`${API_BASE}/reports/cqi/excel?${buildParams()}&_t=${token}`, '_blank');
+  const downloadFile = async (format) => {
+    const ext = format === 'excel' ? 'xlsx' : 'pdf';
+    const endpoint = `/reports/cqi/${format}`;
+    setExporting(format);
+    try {
+      const response = await api.get(endpoint, {
+        params: buildFilterObj(),
+        responseType: 'blob',
+      });
+      const blobUrl = URL.createObjectURL(response.data);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `cqi-report.${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
+    } catch (e) {
+      let msg = `Failed to export ${format.toUpperCase()} report`;
+      if (e.response?.data instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await e.response.data.text());
+          if (parsed?.message) msg = parsed.message;
+        } catch { /* ignore non-JSON blob */ }
+      } else if (e.response?.data?.message) {
+        msg = e.response.data.message;
+      }
+      toast(msg, 'error');
+    } finally {
+      setExporting('');
+    }
   };
-  const downloadPdf = () => {
-    const token = localStorage.getItem('accessToken');
-    window.open(`${API_BASE}/reports/cqi/pdf?${buildParams()}&_t=${token}`, '_blank');
-  };
+
+  const downloadExcel = () => downloadFile('excel');
+  const downloadPdf = () => downloadFile('pdf');
 
   const setFilter = (key, value) => setFilters((f) => ({ ...f, [key]: value }));
 
@@ -98,11 +127,11 @@ export default function CQIReport() {
             <p style={{ margin: 0, opacity: .85, fontSize: '.9rem' }}>Continuous Quality Improvement Dashboard</p>
           </div>
           <div style={{ display: 'flex', gap: '.75rem' }}>
-            <button onClick={downloadExcel} style={{ background: 'rgba(255,255,255,.2)', border: '1.5px solid rgba(255,255,255,.3)', color: '#fff', borderRadius: 10, padding: '.5rem 1.1rem', fontWeight: 700, cursor: 'pointer', fontSize: '.875rem', transition: 'all .2s' }}>
-              📊 Excel
+            <button onClick={downloadExcel} disabled={Boolean(exporting)} style={{ background: 'rgba(255,255,255,.2)', border: '1.5px solid rgba(255,255,255,.3)', color: '#fff', borderRadius: 10, padding: '.5rem 1.1rem', fontWeight: 700, cursor: exporting ? 'wait' : 'pointer', fontSize: '.875rem', transition: 'all .2s', opacity: exporting ? 0.75 : 1 }}>
+              {exporting === 'excel' ? 'Exporting…' : '📊 Excel'}
             </button>
-            <button onClick={downloadPdf} style={{ background: 'rgba(255,255,255,.2)', border: '1.5px solid rgba(255,255,255,.3)', color: '#fff', borderRadius: 10, padding: '.5rem 1.1rem', fontWeight: 700, cursor: 'pointer', fontSize: '.875rem', transition: 'all .2s' }}>
-              📄 PDF
+            <button onClick={downloadPdf} disabled={Boolean(exporting)} style={{ background: 'rgba(255,255,255,.2)', border: '1.5px solid rgba(255,255,255,.3)', color: '#fff', borderRadius: 10, padding: '.5rem 1.1rem', fontWeight: 700, cursor: exporting ? 'wait' : 'pointer', fontSize: '.875rem', transition: 'all .2s', opacity: exporting ? 0.75 : 1 }}>
+              {exporting === 'pdf' ? 'Exporting…' : '📄 PDF'}
             </button>
           </div>
         </div>
@@ -220,7 +249,7 @@ export default function CQIReport() {
                       {a.nonComplianceCount > 0 ? <span className="badge bg-danger">{a.nonComplianceCount}</span> : '—'}
                     </td>
                     <td>
-                      <span className={`badge bg-${STATUS_COLOR[a.status] || 'secondary'} text-dark`}>
+                      <span className={`badge bg-${STATUS_COLOR[a.status] || 'secondary'} ${a.status === 'CLOSED' ? 'text-white' : 'text-dark'}`}>
                         {a.status}
                       </span>
                     </td>

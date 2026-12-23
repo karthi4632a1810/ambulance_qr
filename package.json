@@ -1,5 +1,5 @@
 {
-  "dependencies": {
-    "all": "^0.0.0"
-  }
+  "name": "ambulance-qr",
+  "private": true,
+  "description": "Ambulance QR Audit Management System (client + server monorepo)"
 }

@@ -10,13 +10,14 @@ const ambulanceSchema = new mongoose.Schema(
       unique: true,
       uppercase: true,
       trim: true,
-      index: true,
     },
     type: { type: String, enum: AMBULANCE_TYPES, required: true },
     station: { type: String, trim: true },
     isActive: { type: Boolean, default: true },
-    // SHA-256 hash of the raw QR token (raw token is never stored)
+    // SHA-256 hash of the raw QR token for constant-lookup verification
     qrTokenHash: { type: String, default: null, select: false },
+    // AES-256-GCM encrypted raw QR token so admins can re-view/download without rotating
+    qrTokenEncrypted: { type: String, default: null, select: false },
     lastQrRotatedAt: { type: Date, default: null },
   },
   { timestamps: true }

@@ -14,4 +14,9 @@ const ambulanceSchema = z.object({
 
 const updateAmbulanceSchema = ambulanceSchema.partial();
 
-module.exports = { ambulanceSchema, updateAmbulanceSchema };
+const listAmbulancesQuerySchema = z.object({
+  isActive: z.enum(['true', 'false']).optional(),
+  type: z.enum(TYPES).optional(),
+});
+
+module.exports = { ambulanceSchema, updateAmbulanceSchema, listAmbulancesQuerySchema };

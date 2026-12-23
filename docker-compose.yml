@@ -1,5 +1,5 @@
 services:
-  # MongoDB — data in volume mongo_data (your old data if volume still exists)
+  # MongoDB — data in volume mongo_data
   mongo:
     image: mongo:7
     container_name: ambulance_mongo
@@ -8,8 +8,11 @@ services:
       - mongo_data:/data/db
     environment:
       MONGO_INITDB_DATABASE: ambulance_qr
-    expose:
-      - "27017"
+    # Bind to loopback only so MongoDB is never exposed on public/LAN interfaces.
+    # For production with a fresh volume, also enable MONGO_INITDB_ROOT_USERNAME/PASSWORD
+    # and authenticate MONGO_URI accordingly.
+    ports:
+      - "127.0.0.1:3010:27017"
     networks:
       - app_net
     healthcheck:
@@ -18,7 +21,7 @@ services:
       timeout: 5s
       retries: 5
 
-  # API server — uses Docker MongoDB (old data)
+  # API server — uses Docker MongoDB
   server:
     build:
       context: ./server
@@ -31,28 +34,28 @@ services:
     env_file: ./server/.env
     environment:
       MONGO_URI: mongodb://ambulance_mongo:27017/ambulance_qr
-      CLIENT_URL: http://194.238.22.210:8085
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:1010}
       NODE_ENV: production
     volumes:
       - uploads_data:/app/uploads
     ports:
-      - "5010:5000"
+      - "2010:5000"
     networks:
       - app_net
 
-  # React client
+  # React client — nginx serves the build and proxies /api and /uploads to the server
   client:
     build:
       context: ./client
       dockerfile: Dockerfile
       args:
-        VITE_API_URL: http://194.238.22.210:5010/api
+        VITE_API_URL: /api
     container_name: ambulance_client
     restart: unless-stopped
     depends_on:
       - server
     ports:
-      - "8085:80"
+      - "1010:80"
     networks:
       - app_net
 

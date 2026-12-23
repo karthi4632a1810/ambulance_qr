@@ -22,9 +22,10 @@ const Ambulance = require('./models/Ambulance');
 const ChecklistTemplate = require('./models/ChecklistTemplate');
 const TripAudit = require('./models/TripAudit');
 const CorrectiveAction = require('./models/CorrectiveAction');
+const { buildQrUrl } = require('./controllers/ambulanceController');
+const { encryptQrToken } = require('./utils/tokenUtils');
 
 const MONGO_URI = process.env.MONGO_URI;
-const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
 const FRESH = process.argv.includes('--fresh');
 
 /* ── Helpers ──────────────────────────────────────────────────────────────── */
@@ -133,6 +134,10 @@ const calcCompliance = (questions, responses) => {
 
 /* ── Main ─────────────────────────────────────────────────────────────────── */
 async function seed() {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_PROD_SEED !== 'true') {
+    console.error('Refusing to run seed script in production without ALLOW_PROD_SEED=true.');
+    process.exit(1);
+  }
   if (!MONGO_URI) {
     console.error('MONGO_URI is required in .env (e.g. mongodb://localhost:27017/ambulance_qr for Docker).');
     process.exit(1);
@@ -182,18 +187,22 @@ async function seed() {
   const rawTokenMap = {};
 
   for (const a of AMBULANCES) {
-    const token = secureToken();
-    const qrTokenHash = hashToken(token);
-    rawTokenMap[a.numberPlate] = token;
-
     const existing = await Ambulance.findOne({ numberPlate: a.numberPlate });
     if (existing) {
       ambulanceMap[a.numberPlate] = existing;
       console.log(`   ↩  ${a.numberPlate.padEnd(10)} ${a.type} (exists)`);
     } else {
+      const token = secureToken();
+      const qrTokenHash = hashToken(token);
+      const qrTokenEncrypted =
+        process.env.QR_ENCRYPTION_KEY || process.env.JWT_SECRET
+          ? encryptQrToken(token)
+          : null;
+      rawTokenMap[a.numberPlate] = token;
       const created = await Ambulance.create({
         ...a,
         qrTokenHash,
+        qrTokenEncrypted,
         lastQrRotatedAt: daysAgo(Math.floor(Math.random() * 30)),
       });
       ambulanceMap[a.numberPlate] = created;
@@ -309,13 +318,12 @@ async function seed() {
     }
   }
 
-  /* ── 6. Print QR URLs ───────────────────────────────────────────────────── */
-  console.log('\n🔗  QR URLs for active ambulances:');
-  for (const amb of AMBULANCES.filter((a) => a.isActive !== false)) {
-    const token = rawTokenMap[amb.numberPlate];
-    if (token) {
-      const url = `${CLIENT_URL}/audit/${amb.numberPlate}/fill?t=${token}`;
-      console.log(`   ${amb.numberPlate.padEnd(10)} → ${url}`);
+  /* ── 6. Print QR URLs (newly seeded only) ───────────────────────────────── */
+  const newEntries = Object.entries(rawTokenMap);
+  if (newEntries.length > 0) {
+    console.log('\n🔗  QR URLs for newly created ambulances:');
+    for (const [plate, token] of newEntries) {
+      console.log(`   ${plate.padEnd(14)} → ${buildQrUrl(plate, token)}`);
     }
   }
 

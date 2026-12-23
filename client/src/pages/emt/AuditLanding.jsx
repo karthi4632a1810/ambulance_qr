@@ -11,7 +11,7 @@
  * returnTo param so they come back here after authenticating.
  */
 import { useEffect, useState } from 'react';
-import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api/axios';
 import Spinner from '../../components/Spinner';
@@ -20,43 +20,42 @@ export default function AuditLanding() {
   const { numberPlate } = useParams();
   const [searchParams] = useSearchParams();
   const token = searchParams.get('t');
-  const navigate = useNavigate();
   const { user } = useAuth();
 
   const [data, setData] = useState(null);       // { ambulance, template }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Redirect to login if unauthenticated, preserving the QR URL
-  useEffect(() => {
-    if (!user) {
-      const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
-      navigate(`/login?returnTo=${returnTo}`, { replace: true });
-    }
-  }, [user, navigate]);
-
   useEffect(() => {
     if (!user) return;
-
+    const controller = new AbortController();
     const params = token ? { t: token } : {};
-    api.get(`/audit/resolve/${encodeURIComponent(numberPlate)}`, { params })
+    api.get(`/audit/resolve/${encodeURIComponent(numberPlate)}`, { params, signal: controller.signal })
       .then(({ data: res }) => setData(res))
-      .catch((e) => setError(e.response?.data?.message || 'Ambulance not found or QR code invalid.'))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (e.code === 'ERR_CANCELED') return;
+        setError(e.response?.data?.message || 'Ambulance not found or QR code invalid.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [numberPlate, token, user]);
 
   if (!user) return null;
-  if (loading) return <Spinner text="Validating QR code…" />;
+  if (loading) return <Spinner text="Validating ambulance…" />;
 
   if (error) {
     return (
       <div className="row justify-content-center mt-5">
         <div className="col-md-6 text-center">
           <div style={{ fontSize: '4rem' }}>❌</div>
-          <h3 className="text-danger mt-3">Invalid QR Code</h3>
+          <h3 className="text-danger mt-3">Unable to Open Ambulance</h3>
           <p className="text-muted">{error}</p>
-          <p className="small text-muted">The QR token may have been rotated by an administrator.</p>
-          <Link to="/scan" className="btn btn-outline-danger mt-2">Manually Enter Details</Link>
+          <p className="small text-muted">
+            If you scanned a sticker, it may have been rotated by an administrator, or the ambulance may be inactive.
+          </p>
+          <Link to="/scan" className="btn btn-outline-danger mt-2">Back to Scan / Manual Entry</Link>
         </div>
       </div>
     );
@@ -120,8 +119,12 @@ export default function AuditLanding() {
           </div>
         </div>
 
-        {/* Role check — only EMT can submit */}
-        {user.role !== 'EMT' ? (
+        {/* Role & active status check — only EMT can submit on active ambulances */}
+        {!ambulance.isActive ? (
+          <div className="alert alert-warning text-center">
+            This ambulance is currently <strong>inactive</strong>. Audits cannot be submitted until an administrator reactivates it.
+          </div>
+        ) : user.role !== 'EMT' ? (
           <div className="alert alert-info text-center">
             <strong>{user.role}</strong> — view only. Only EMT users can submit audits.
           </div>

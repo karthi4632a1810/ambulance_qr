@@ -1,5 +1,6 @@
 const { Router } = require('express');
 const { resolveQr } = require('../controllers/ambulanceController');
+const { getDashboardSummary } = require('../controllers/dashboardController');
 const asyncHandler = require('../utils/asyncHandler');
 const { protect } = require('../middleware/auth');
 
@@ -24,6 +25,7 @@ router.get('/audit/resolve/:numberPlate', (req, res, next) => {
 }, asyncHandler(resolveQr));
 
 // ── Protected ──────────────────────────────────────────────────────────────
+router.get('/dashboard/summary', protect, asyncHandler(getDashboardSummary));
 router.use('/auth', authRoutes);
 router.use('/ambulances', ambulanceRoutes);
 router.use('/templates', templateRoutes);

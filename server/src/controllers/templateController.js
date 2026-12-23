@@ -1,5 +1,7 @@
 const ChecklistTemplate = require('../models/ChecklistTemplate');
+const TripAudit = require('../models/TripAudit');
 const logger = require('../utils/logger');
+const { recordSecurityEvent } = require('../utils/securityLog');
 
 const listTemplates = async (req, res) => {
   const filter = {};
@@ -67,6 +69,16 @@ const updateTemplate = async (req, res, next) => {
     return next(err);
   }
 
+  // Prevent mutating active or historically referenced templates in place
+  const hasAudits = await TripAudit.exists({ templateId: template._id });
+  if (template.isActive || hasAudits) {
+    const err = new Error(
+      'Active or previously used templates cannot be edited in place. Create a new version instead.'
+    );
+    err.statusCode = 409;
+    return next(err);
+  }
+
   try {
     Object.assign(template, req.body);
     await template.save();
@@ -90,19 +102,49 @@ const activateTemplate = async (req, res, next) => {
     return next(err);
   }
 
-  // Deactivate any currently active template for this ambulance type
-  await ChecklistTemplate.updateMany(
-    { ambulanceType: template.ambulanceType, isActive: true },
-    { isActive: false }
-  );
+  if (template.isActive) {
+    return res.json({ success: true, template });
+  }
 
-  template.isActive = true;
-  await template.save();
+  // Record previously active template(s) so we can roll back if activation fails
+  const previouslyActive = await ChecklistTemplate.find({
+    ambulanceType: template.ambulanceType,
+    isActive: true,
+    _id: { $ne: template._id },
+  }).select('_id').lean();
+  const prevIds = previouslyActive.map((t) => t._id);
+
+  if (prevIds.length > 0) {
+    await ChecklistTemplate.updateMany(
+      { _id: { $in: prevIds } },
+      { $set: { isActive: false } }
+    );
+  }
+
+  try {
+    template.isActive = true;
+    await template.save();
+  } catch (err) {
+    if (prevIds.length > 0) {
+      await ChecklistTemplate.updateMany(
+        { _id: { $in: prevIds } },
+        { $set: { isActive: true } }
+      ).catch(() => {});
+    }
+    return next(err);
+  }
 
   logger.info(
     { templateId: template._id, type: template.ambulanceType },
     'Template activated'
   );
+  await recordSecurityEvent({
+    event: 'TEMPLATE_ACTIVATED',
+    req,
+    targetType: 'ChecklistTemplate',
+    targetId: template._id,
+    meta: { ambulanceType: template.ambulanceType, version: template.version },
+  });
   res.json({ success: true, template });
 };
 

@@ -12,7 +12,7 @@ const errorHandler = (err, req, res, next) => {
   // Mongoose – invalid ObjectId
   if (err.name === 'CastError') {
     statusCode = 400;
-    message = `Invalid value for field '${err.path}': ${err.value}`;
+    message = `Invalid value for field '${err.path}'`;
   }
 
   // Mongoose – schema validation
@@ -53,6 +53,12 @@ const errorHandler = (err, req, res, next) => {
     statusCode = 400;
   }
 
+  // Mask unexpected internal 5xx details outside development
+  const safeMessage =
+    statusCode >= 500 && process.env.NODE_ENV === 'production'
+      ? 'Internal Server Error'
+      : message;
+
   logger.error(
     { err, method: req.method, url: req.originalUrl, statusCode },
     message
@@ -60,7 +66,7 @@ const errorHandler = (err, req, res, next) => {
 
   res.status(statusCode).json({
     success: false,
-    message,
+    message: safeMessage,
     ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
   });
 };

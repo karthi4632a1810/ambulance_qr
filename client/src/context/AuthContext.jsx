@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useCallback } from 'react';
-import api from '../api/axios';
+import api, { clearAuthStorage } from '../api/axios';
 
 const AuthContext = createContext(null);
 
@@ -21,7 +21,7 @@ export function AuthProvider({ children }) {
 
   const logout = useCallback(async () => {
     try { await api.post('/auth/logout'); } catch { /* ignore */ }
-    localStorage.clear();
+    clearAuthStorage();
     setUser(null);
   }, []);
 

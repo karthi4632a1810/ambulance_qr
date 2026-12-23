@@ -17,19 +17,46 @@ const schema = z.object({
   isActive: z.boolean().optional(),
 });
 
+const escapeHtml = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 /* ── QR Print / Download Modal ─────────────────────────────────────────────── */
 function QRModal({ ambulance, qrBase64, onClose }) {
+  const toast = useToast();
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const handlePrint = () => {
-    const win = window.open('', '_blank');
+    const win = window.open('', '_blank', 'noopener,noreferrer');
+    if (!win) {
+      toast('Popup blocked — please allow popups to print the QR sticker.', 'warning');
+      return;
+    }
+    const safePlate = escapeHtml(ambulance.numberPlate);
+    const safeType = escapeHtml(ambulance.type);
+    const safeStation = escapeHtml(ambulance.station);
+    const typeColor = TYPE_COLOR[ambulance.type] || '#2563eb';
+    const typeIcon = TYPE_ICON[ambulance.type] || '🚑';
     win.document.write(`
-      <html><head><title>QR — ${ambulance.numberPlate}</title>
+      <html><head><title>QR — ${safePlate}</title>
       <style>
         body { font-family: 'Segoe UI', sans-serif; text-align: center; padding: 40px; background: #fff; }
         .title { font-size: 1.4rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 1rem; }
         .plate { font-family: monospace; font-size: 2rem; font-weight: 900; letter-spacing: .1em;
                  background: #1a1a2e; color: #fff; padding: .5rem 1.5rem; border-radius: 8px;
                  display: inline-block; margin-bottom: 8px; box-shadow: 3px 3px 0 #dc2626; }
-        .badge { display: inline-block; background: ${TYPE_COLOR[ambulance.type]}22; color: ${TYPE_COLOR[ambulance.type]};
+        .badge { display: inline-block; background: ${typeColor}22; color: ${typeColor};
                  border-radius: 99px; padding: .2rem .8rem; font-size: .85rem; font-weight: 700; margin: 4px; }
         img { border: 3px solid #1a1a2e; border-radius: 12px; margin: 20px auto; display: block; }
         .hint { font-size: .8rem; color: #4b5563; margin-top: 8px; }
@@ -37,14 +64,14 @@ function QRModal({ ambulance, qrBase64, onClose }) {
         .footer-plate { font-family: monospace; font-weight: 800; letter-spacing: .18em; margin-top: 4px; }
       </style></head><body>
         <div class="title">MAPIMS Ambulance Checklist</div>
-        <div class="plate">${ambulance.numberPlate}</div><br/>
-        <span class="badge">${TYPE_ICON[ambulance.type]} ${ambulance.type}</span>
-        ${ambulance.station ? `<span class="badge">📍 ${ambulance.station}</span>` : ''}
-        <img src="${qrBase64}" style="width:220px"/>
+        <div class="plate">${safePlate}</div><br/>
+        <span class="badge">${typeIcon} ${safeType}</span>
+        ${ambulance.station ? `<span class="badge">📍 ${safeStation}</span>` : ''}
+        <img src="${escapeHtml(qrBase64)}" style="width:220px"/>
         <p class="hint">Please scan this QR code to start the ambulance audit.</p>
         <div class="footer">
           Plate number
-          <div class="footer-plate">${ambulance.numberPlate}</div>
+          <div class="footer-plate">${safePlate}</div>
         </div>
       </body></html>`);
     win.document.close();
@@ -327,6 +354,9 @@ export default function AmbulanceMaster() {
     try {
       const { data } = await api.post(`/ambulances/${amb._id}/rotate-qr`);
       setQrCache((c) => ({ ...c, [amb.numberPlate]: data.qrBase64 }));
+      setAmbulances((prev) =>
+        prev.map((a) => (a._id === amb._id ? { ...a, lastQrRotatedAt: data.rotatedAt } : a))
+      );
       setQrModal({ ambulance: amb, qrBase64: data.qrBase64 });
       toast(`QR rotated for ${amb.numberPlate}`, 'success');
     } catch (e) { toast(e.response?.data?.message || 'Rotation failed', 'error'); }
@@ -362,19 +392,40 @@ export default function AmbulanceMaster() {
   };
 
   const handleViewQR = async (amb) => {
-    // Use cached QR or re-generate via rotate if missing
     if (qrCache[amb.numberPlate]) {
       setQrModal({ ambulance: amb, qrBase64: qrCache[amb.numberPlate] });
-    } else {
-      // No QR in cache, rotate to generate one
-      setRotating(amb._id);
-      try {
-        const { data } = await api.post(`/ambulances/${amb._id}/rotate-qr`);
-        setQrCache((c) => ({ ...c, [amb.numberPlate]: data.qrBase64 }));
-        setQrModal({ ambulance: amb, qrBase64: data.qrBase64 });
-        toast(`QR generated for ${amb.numberPlate}`, 'info');
-      } catch (e) { toast('Could not load QR', 'error'); }
-      finally { setRotating(null); }
+      return;
+    }
+
+    // Fetch existing QR without rotating the live sticker token
+    setRotating(amb._id);
+    try {
+      const { data } = await api.get(`/ambulances/${amb._id}/qr`);
+      setQrCache((c) => ({ ...c, [amb.numberPlate]: data.qrBase64 }));
+      setQrModal({ ambulance: amb, qrBase64: data.qrBase64 });
+    } catch (e) {
+      if (e.response?.status === 404 && e.response?.data?.code === 'QR_NOT_CACHED') {
+        const shouldRotate = window.confirm(
+          `A downloadable image for ${amb.numberPlate}'s existing sticker isn't stored yet.\n\nGenerate a NEW QR code now? This will invalidate the old printed sticker.`
+        );
+        if (shouldRotate) {
+          try {
+            const { data } = await api.post(`/ambulances/${amb._id}/rotate-qr`);
+            setQrCache((c) => ({ ...c, [amb.numberPlate]: data.qrBase64 }));
+            setAmbulances((prev) =>
+              prev.map((a) => (a._id === amb._id ? { ...a, lastQrRotatedAt: data.rotatedAt } : a))
+            );
+            setQrModal({ ambulance: amb, qrBase64: data.qrBase64 });
+            toast(`New QR generated for ${amb.numberPlate}`, 'success');
+          } catch (rotErr) {
+            toast(rotErr.response?.data?.message || 'Rotation failed', 'error');
+          }
+        }
+      } else {
+        toast(e.response?.data?.message || 'Could not load QR', 'error');
+      }
+    } finally {
+      setRotating(null);
     }
   };
 
@@ -549,6 +600,16 @@ export default function AmbulanceMaster() {
                       </button>
                       <button type="button" className="admin-card-btn admin-card-btn--toggle" onClick={() => handleToggle(amb)}>
                         {amb.isActive ? '⏸ Deactivate' : '▶ Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        className="admin-card-btn"
+                        style={{ color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
+                        onClick={() => handleDelete(amb)}
+                        disabled={deleting === amb._id}
+                        aria-label={`Delete ${amb.numberPlate}`}
+                      >
+                        {deleting === amb._id ? <span className="spinner-border spinner-border-sm" /> : '🗑 Delete'}
                       </button>
                     </div>
                   </li>

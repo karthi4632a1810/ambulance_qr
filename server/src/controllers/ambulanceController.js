@@ -1,7 +1,15 @@
+const crypto = require('crypto');
 const Ambulance = require('../models/Ambulance');
+const TripAudit = require('../models/TripAudit');
 const { generateQRCode } = require('../utils/qrGenerator');
-const { generateSecureToken, hashToken } = require('../utils/tokenUtils');
+const {
+  generateSecureToken,
+  hashToken,
+  encryptQrToken,
+  decryptQrToken,
+} = require('../utils/tokenUtils');
 const logger = require('../utils/logger');
+const { recordSecurityEvent } = require('../utils/securityLog');
 
 /** Build the public QR URL that encodes into the QR image.
  * For security, QR codes point to the login page with a returnTo param,
@@ -56,6 +64,7 @@ const createAmbulance = async (req, res, next) => {
   // Generate initial QR
   const { token, qrBase64 } = await buildQr(ambulance);
   ambulance.qrTokenHash = hashToken(token);
+  ambulance.qrTokenEncrypted = encryptQrToken(token);
   ambulance.lastQrRotatedAt = new Date();
   await ambulance.save();
 
@@ -64,31 +73,99 @@ const createAmbulance = async (req, res, next) => {
 };
 
 const updateAmbulance = async (req, res, next) => {
-  const ambulance = await Ambulance.findByIdAndUpdate(req.params.id, req.body, {
-    new: true,
-    runValidators: true,
-  });
-  if (!ambulance) {
+  const existing = await Ambulance.findById(req.params.id);
+  if (!existing) {
     const err = new Error('Ambulance not found');
     err.statusCode = 404;
     return next(err);
   }
-  res.json({ success: true, ambulance });
+
+  const plateChanging =
+    req.body.numberPlate && req.body.numberPlate !== existing.numberPlate;
+  const typeChanging = req.body.type && req.body.type !== existing.type;
+
+  if (plateChanging || typeChanging) {
+    const hasAudits = await TripAudit.exists({
+      ambulanceNumberPlate: existing.numberPlate,
+    });
+    if (hasAudits) {
+      const err = new Error(
+        'Cannot change number plate or type of an ambulance that already has audit history.'
+      );
+      err.statusCode = 409;
+      return next(err);
+    }
+  }
+
+  Object.assign(existing, req.body);
+  await existing.save();
+
+  await recordSecurityEvent({
+    event: 'AMBULANCE_UPDATED',
+    req,
+    targetType: 'Ambulance',
+    targetId: existing._id,
+    meta: { numberPlate: existing.numberPlate, fields: Object.keys(req.body) },
+  });
+  res.json({ success: true, ambulance: existing });
 };
 
 const deleteAmbulance = async (req, res, next) => {
-  const ambulance = await Ambulance.findByIdAndDelete(req.params.id);
+  const existing = await Ambulance.findById(req.params.id);
+  if (!existing) {
+    const err = new Error('Ambulance not found');
+    err.statusCode = 404;
+    return next(err);
+  }
+
+  const hasAudits = await TripAudit.exists({
+    ambulanceNumberPlate: existing.numberPlate,
+  });
+  if (hasAudits) {
+    const err = new Error(
+      'Cannot delete an ambulance with existing audit history. Deactivate it instead.'
+    );
+    err.statusCode = 409;
+    return next(err);
+  }
+
+  await Ambulance.findByIdAndDelete(existing._id);
+  logger.info({ numberPlate: existing.numberPlate }, 'Ambulance deleted');
+  await recordSecurityEvent({
+    event: 'AMBULANCE_DELETED',
+    req,
+    targetType: 'Ambulance',
+    targetId: existing._id,
+    meta: { numberPlate: existing.numberPlate },
+  });
+  res.json({ success: true, message: 'Ambulance deleted' });
+};
+
+/** Read-only: re-render the current QR sticker without rotating its token. */
+const getQr = async (req, res, next) => {
+  const ambulance = await Ambulance.findById(req.params.id).select('+qrTokenEncrypted');
   if (!ambulance) {
     const err = new Error('Ambulance not found');
     err.statusCode = 404;
     return next(err);
   }
-  logger.info({ numberPlate: ambulance.numberPlate }, 'Ambulance deleted');
-  res.json({ success: true, message: 'Ambulance deleted' });
+
+  const rawToken = decryptQrToken(ambulance.qrTokenEncrypted);
+  if (!rawToken) {
+    return res.status(404).json({
+      success: false,
+      code: 'QR_NOT_CACHED',
+      message: 'QR image is unavailable for this existing sticker. Use Rotate QR to generate a new downloadable sticker.',
+    });
+  }
+
+  const qrUrl = buildQrUrl(ambulance.numberPlate, rawToken);
+  const qrBase64 = await generateQRCode(qrUrl);
+  res.json({ success: true, qrBase64, rotatedAt: ambulance.lastQrRotatedAt });
 };
 
 const rotateQr = async (req, res, next) => {
-  const ambulance = await Ambulance.findById(req.params.id).select('+qrTokenHash');
+  const ambulance = await Ambulance.findById(req.params.id).select('+qrTokenHash +qrTokenEncrypted');
   if (!ambulance) {
     const err = new Error('Ambulance not found');
     err.statusCode = 404;
@@ -97,10 +174,18 @@ const rotateQr = async (req, res, next) => {
 
   const { token, qrBase64 } = await buildQr(ambulance);
   ambulance.qrTokenHash = hashToken(token);
+  ambulance.qrTokenEncrypted = encryptQrToken(token);
   ambulance.lastQrRotatedAt = new Date();
   await ambulance.save();
 
   logger.info({ numberPlate: ambulance.numberPlate }, 'QR rotated');
+  await recordSecurityEvent({
+    event: 'QR_ROTATED',
+    req,
+    targetType: 'Ambulance',
+    targetId: ambulance._id,
+    meta: { numberPlate: ambulance.numberPlate },
+  });
   res.json({ success: true, qrBase64, rotatedAt: ambulance.lastQrRotatedAt });
 };
 
@@ -132,14 +217,22 @@ const resolveQr = async (req, res, next) => {
     return next(err);
   }
 
-  // Validate token unless bypassing
-  if (!bypassToken && ambulance.qrTokenHash !== hashToken(token)) {
-    const err = new Error('Invalid QR code');
-    err.statusCode = 401;
-    return next(err);
+  // Validate token unless bypassing (constant-time hash comparison)
+  if (!bypassToken) {
+    const expectedHash = Buffer.from(ambulance.qrTokenHash || '', 'hex');
+    const providedHash = Buffer.from(hashToken(String(token)), 'hex');
+    const valid =
+      expectedHash.length > 0 &&
+      expectedHash.length === providedHash.length &&
+      crypto.timingSafeEqual(expectedHash, providedHash);
+    if (!valid) {
+      const err = new Error('Invalid QR code');
+      err.statusCode = 401;
+      return next(err);
+    }
   }
 
-  if (!ambulance.isActive && !bypassToken) {
+  if (!ambulance.isActive && (!bypassToken || req.user?.role === 'EMT')) {
     const err = new Error('Ambulance is not active');
     err.statusCode = 403;
     return next(err);
@@ -169,6 +262,8 @@ module.exports = {
   createAmbulance,
   updateAmbulance,
   deleteAmbulance,
+  getQr,
   rotateQr,
   resolveQr,
+  buildQrUrl,
 };

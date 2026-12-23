@@ -1,12 +1,17 @@
 const path = require('path');
+const mongoose = require('mongoose');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const app = require('./app');
 const connectDB = require('./config/db');
 const logger = require('./utils/logger');
+const { validateJwtConfig } = require('./utils/tokenUtils');
 
 const PORT = process.env.PORT || 5000;
 
 const start = async () => {
+  // Fail fast if JWT secrets are missing, identical, or weak in production
+  validateJwtConfig();
+
   // Connect to MongoDB before accepting traffic
   await connectDB();
 
@@ -19,8 +24,13 @@ const start = async () => {
   // ── Graceful shutdown ────────────────────────────────────────────────────
   const shutdown = (signal) => {
     logger.warn(`${signal} received — shutting down gracefully`);
-    server.close(() => {
-      logger.info('HTTP server closed');
+    server.close(async () => {
+      try {
+        await mongoose.connection.close();
+      } catch (err) {
+        logger.warn({ err }, 'Error closing MongoDB connection');
+      }
+      logger.info('HTTP server and database closed');
       process.exit(0);
     });
     // Force-kill if server doesn't close in 10 s
@@ -37,6 +47,7 @@ const start = async () => {
   process.on('unhandledRejection', (reason) => {
     logger.error({ err: reason }, 'Unhandled Promise Rejection — shutting down');
     server.close(() => process.exit(1));
+    setTimeout(() => process.exit(1), 10_000).unref();
   });
 
   process.on('uncaughtException', (err) => {

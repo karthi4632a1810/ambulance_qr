@@ -15,19 +15,58 @@ const SCANNER_QRBOX = { width: 260, height: 260 };
 const RECENT_PLATES_MAX = 5;
 
 const schema = z.object({
-  numberPlate: z.string().min(2, 'Enter a valid number plate'),
+  numberPlate: z.string().trim().min(2, 'Enter a valid number plate'),
 });
 
-/** Parse scanned QR content (full URL or path) into app path + search for navigation. */
+/** Accept only single-slash internal "/audit/..." paths (reject "//evil.com", "\\", control chars). */
+function isSafeAuditPath(p) {
+  return (
+    typeof p === 'string' &&
+    p.startsWith('/audit/') &&
+    !p.startsWith('//') &&
+    !p.includes('\\') &&
+    !/[\x00-\x1f\x7f]/.test(p)
+  );
+}
+
+/**
+ * Parse scanned QR content into an internal "/audit/..." path.
+ * Supports:
+ *  - Backend QR URLs: https://host/login?returnTo=%2Faudit%2FPLATE%2Ffill%3Ft%3DTOKEN
+ *  - Direct URLs/paths: https://host/audit/PLATE/fill?t=TOKEN or /audit/PLATE
+ *  - Plain plate strings: TN-19-BZ-1980
+ */
 function getAuditPathFromScanned(decodedText) {
   const raw = (decodedText ?? '').trim();
-  if (!raw) return null;
+  if (!raw || raw.startsWith('//') || raw.includes('\\')) return null;
+
+  const extractFromUrlParts = (pathname, search) => {
+    if (pathname === '/login') {
+      const sp = new URLSearchParams(search);
+      const returnTo = sp.get('returnTo');
+      return isSafeAuditPath(returnTo) ? returnTo : null;
+    }
+    const candidate = pathname + search;
+    return isSafeAuditPath(candidate) ? candidate : null;
+  };
+
+  if (raw.startsWith('/')) {
+    try {
+      const u = new URL(raw, 'http://placeholder.local');
+      return extractFromUrlParts(u.pathname, u.search);
+    } catch {
+      return null;
+    }
+  }
+
   try {
-    if (raw.startsWith('/')) return raw;
     const url = new URL(raw);
-    return url.pathname + url.search;
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return extractFromUrlParts(url.pathname, url.search);
   } catch {
-    return raw.startsWith('/') ? raw : `/audit/${encodeURIComponent(raw)}`;
+    // Reject anything that looks like a scheme/host/path trick
+    if (/[:/]/.test(raw)) return null;
+    return `/audit/${encodeURIComponent(raw.toUpperCase())}`;
   }
 }
 
@@ -56,7 +95,7 @@ export default function AuditScan() {
     const onSuccess = (decodedText) => {
       if (scannedRef.current) return;
       const path = getAuditPathFromScanned(decodedText);
-      if (!path || !path.includes('/audit/')) return;
+      if (!isSafeAuditPath(path)) return;
       scannedRef.current = true;
       scannerRef.current?.stop().catch(() => {}).finally(() => {
         scannerRef.current = null;

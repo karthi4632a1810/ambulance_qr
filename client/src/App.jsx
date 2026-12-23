@@ -1,36 +1,27 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Sidebar from './components/Sidebar';
 import MobileBottomNav, { MOBILE_BREAKPOINT } from './components/MobileBottomNav';
+import Spinner from './components/Spinner';
 
-// Auth
-import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
-
-// EMT
-import AuditLanding from './pages/emt/AuditLanding';
-import AuditScan from './pages/emt/AuditScan';
-import AuditFill from './pages/emt/AuditFill';
-import AuditSuccess from './pages/emt/AuditSuccess';
-
-// Admin
-import AmbulanceMaster from './pages/admin/AmbulanceMaster';
-import TemplateBuilder from './pages/admin/TemplateBuilder';
-import UserManagement from './pages/admin/UserManagement';
-
-// Supervisor
-import OpenIssues from './pages/supervisor/OpenIssues';
-import CloseAction from './pages/supervisor/CloseAction';
-
-// Reports
-import CQIReport from './pages/reports/CQIReport';
-
-// Shared
-import AuditLog from './pages/AuditLog';
-import AuditDetail from './pages/AuditDetail';
+// Route-level code splitting
+const Login = lazy(() => import('./pages/Login'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const AuditLanding = lazy(() => import('./pages/emt/AuditLanding'));
+const AuditScan = lazy(() => import('./pages/emt/AuditScan'));
+const AuditFill = lazy(() => import('./pages/emt/AuditFill'));
+const AuditSuccess = lazy(() => import('./pages/emt/AuditSuccess'));
+const AmbulanceMaster = lazy(() => import('./pages/admin/AmbulanceMaster'));
+const TemplateBuilder = lazy(() => import('./pages/admin/TemplateBuilder'));
+const UserManagement = lazy(() => import('./pages/admin/UserManagement'));
+const OpenIssues = lazy(() => import('./pages/supervisor/OpenIssues'));
+const CloseAction = lazy(() => import('./pages/supervisor/CloseAction'));
+const CQIReport = lazy(() => import('./pages/reports/CQIReport'));
+const AuditLog = lazy(() => import('./pages/AuditLog'));
+const AuditDetail = lazy(() => import('./pages/AuditDetail'));
 
 const PR = ({ roles, children }) => (
   <ProtectedRoute roles={roles}>{children}</ProtectedRoute>
@@ -40,11 +31,13 @@ export default function App() {
   return (
     <AuthProvider>
       <ToastProvider>
-        <Routes>
-          <Route path="/audit-success" element={<AuditSuccess />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/*"    element={<AuthedLayout />} />
-        </Routes>
+        <Suspense fallback={<Spinner text="Loading page…" />}>
+          <Routes>
+            <Route path="/audit-success" element={<AuditSuccess />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/*" element={<AuthedLayout />} />
+          </Routes>
+        </Suspense>
       </ToastProvider>
     </AuthProvider>
   );
@@ -81,8 +74,6 @@ function AuthedLayout() {
   return (
     <div className="app-layout" style={{ display: 'flex', minHeight: '100vh', background: 'var(--slate-50)' }}>
       <Sidebar
-        collapsed={false}
-        onToggle={() => {}}
         mobileOpen={mobileMenuOpen}
         onMobileClose={() => setMobileMenuOpen(false)}
         isMobile={isMobile}
