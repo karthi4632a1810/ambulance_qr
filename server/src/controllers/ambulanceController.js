@@ -63,9 +63,16 @@ const createAmbulance = async (req, res, next) => {
 
   // Generate initial QR
   const { token, qrBase64 } = await buildQr(ambulance);
+  const now = new Date();
   ambulance.qrTokenHash = hashToken(token);
   ambulance.qrTokenEncrypted = encryptQrToken(token);
-  ambulance.lastQrRotatedAt = new Date();
+  ambulance.lastQrRotatedAt = now;
+  ambulance.lastQrRotatedBy = req.user?._id || null;
+  ambulance.qrRotationHistory.push({
+    rotatedBy: req.user?._id || null,
+    rotatedAt: now,
+    reason: 'Initial QR issuance',
+  });
   await ambulance.save();
 
   logger.info({ numberPlate, type }, 'Ambulance created');
@@ -172,21 +179,33 @@ const rotateQr = async (req, res, next) => {
     return next(err);
   }
 
+  const reason = (req.body?.reason || '').trim() || 'Manual QR rotation';
+  const now = new Date();
   const { token, qrBase64 } = await buildQr(ambulance);
   ambulance.qrTokenHash = hashToken(token);
   ambulance.qrTokenEncrypted = encryptQrToken(token);
-  ambulance.lastQrRotatedAt = new Date();
+  ambulance.lastQrRotatedAt = now;
+  ambulance.lastQrRotatedBy = req.user?._id || null;
+  ambulance.qrRotationHistory.push({
+    rotatedBy: req.user?._id || null,
+    rotatedAt: now,
+    reason,
+  });
+  // Cap embedded rotation log to last 50 rotations to prevent unbounded growth
+  if (ambulance.qrRotationHistory.length > 50) {
+    ambulance.qrRotationHistory = ambulance.qrRotationHistory.slice(-50);
+  }
   await ambulance.save();
 
-  logger.info({ numberPlate: ambulance.numberPlate }, 'QR rotated');
+  logger.info({ numberPlate: ambulance.numberPlate, rotatedBy: req.user?._id, reason }, 'QR rotated');
   await recordSecurityEvent({
     event: 'QR_ROTATED',
     req,
     targetType: 'Ambulance',
     targetId: ambulance._id,
-    meta: { numberPlate: ambulance.numberPlate },
+    meta: { numberPlate: ambulance.numberPlate, reason },
   });
-  res.json({ success: true, qrBase64, rotatedAt: ambulance.lastQrRotatedAt });
+  res.json({ success: true, qrBase64, rotatedAt: ambulance.lastQrRotatedAt, reason });
 };
 
 /** Public: validate QR token and return ambulance + active template.

@@ -349,10 +349,14 @@ export default function AmbulanceMaster() {
   };
 
   const handleRotate = async (amb) => {
-    if (!window.confirm(`Rotate QR for ${amb.numberPlate}? The old QR sticker will stop working.`)) return;
+    const reason = window.prompt(
+      `Rotate QR for ${amb.numberPlate}?\nThe old QR sticker will stop working immediately.\n\nOptional reason for rotation (e.g. Damaged sticker, Lost):`,
+      'Sticker replaced'
+    );
+    if (reason === null) return;
     setRotating(amb._id);
     try {
-      const { data } = await api.post(`/ambulances/${amb._id}/rotate-qr`);
+      const { data } = await api.post(`/ambulances/${amb._id}/rotate-qr`, { reason: reason.trim() });
       setQrCache((c) => ({ ...c, [amb.numberPlate]: data.qrBase64 }));
       setAmbulances((prev) =>
         prev.map((a) => (a._id === amb._id ? { ...a, lastQrRotatedAt: data.rotatedAt } : a))

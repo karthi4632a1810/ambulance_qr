@@ -30,6 +30,7 @@ const Q_META = {
 const questionSchema = z.object({
   key: z.string().min(1, 'Key required').regex(/^[a-z0-9_]+$/, 'Lowercase + underscores only'),
   label: z.string().min(1, 'Question label required'),
+  category: z.string().max(60).optional(),
   type: z.enum(Q_TYPES, { required_error: 'Select a type' }),
   required: z.boolean().default(true),
   requiresEvidenceIfNo: z.boolean().default(false),
@@ -350,24 +351,37 @@ function QuestionCard({ index, total, control, register, setValue, remove, move,
             </div>
           </div>
 
-          {/* Label */}
-          <div style={{ marginBottom: '.75rem' }}>
-            <label style={{ fontSize: '.78rem', fontWeight: 700, color: '#374151', display: 'block', marginBottom: '.3rem' }}>
-              Question Label <span style={{ color: '#dc2626' }}>*</span>
-            </label>
-            <input
-              type="text"
-              className={`form-control form-control-sm ${err?.label ? 'is-invalid' : ''}`}
-              placeholder="Question displayed to the EMT during audit…"
-              {...labelReg}
-              onChange={(e) => {
-                labelReg.onChange(e);
-                if (!keyTouched) {
-                  setValue(`questions.${index}.key`, slugify(e.target.value), { shouldValidate: false });
-                }
-              }}
-            />
-            {err?.label && <div className="invalid-feedback" style={{ fontSize: '.72rem' }}>{err.label.message}</div>}
+          {/* Label & Category */}
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '.75rem', marginBottom: '.75rem' }}>
+            <div>
+              <label style={{ fontSize: '.78rem', fontWeight: 700, color: '#374151', display: 'block', marginBottom: '.3rem' }}>
+                Question Label <span style={{ color: '#dc2626' }}>*</span>
+              </label>
+              <input
+                type="text"
+                className={`form-control form-control-sm ${err?.label ? 'is-invalid' : ''}`}
+                placeholder="Question displayed to the EMT during audit…"
+                {...labelReg}
+                onChange={(e) => {
+                  labelReg.onChange(e);
+                  if (!keyTouched) {
+                    setValue(`questions.${index}.key`, slugify(e.target.value), { shouldValidate: false });
+                  }
+                }}
+              />
+              {err?.label && <div className="invalid-feedback" style={{ fontSize: '.72rem' }}>{err.label.message}</div>}
+            </div>
+            <div>
+              <label style={{ fontSize: '.78rem', fontWeight: 700, color: '#374151', display: 'block', marginBottom: '.3rem' }}>
+                Category
+              </label>
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                placeholder="e.g. Equipment, Safety"
+                {...register(`questions.${index}.category`)}
+              />
+            </div>
           </div>
 
           {/* Dropdown options */}
@@ -406,7 +420,7 @@ function QuestionCard({ index, total, control, register, setValue, remove, move,
                 cursor: 'pointer', fontSize: '.8rem', fontWeight: 600, userSelect: 'none',
               }}>
                 <input type="checkbox" className="form-check-input m-0" {...register(`questions.${index}.requiresEvidenceIfNo`)} />
-                Evidence photo on NO (optional)
+                Evidence required if NO
               </label>
             )}
           </div>
@@ -744,7 +758,7 @@ function Step3({ watch }) {
                       <div style={{ display: 'flex', gap: '.5rem' }}>
                         <span style={{ padding: '.25rem .9rem', borderRadius: 8, border: '1.5px solid #16a34a', color: '#16a34a', fontSize: '.8rem', fontWeight: 700, background: '#f0fdf4' }}>YES</span>
                         <span style={{ padding: '.25rem .9rem', borderRadius: 8, border: '1.5px solid #e5e7eb', color: '#6b7280', fontSize: '.8rem', fontWeight: 700 }}>NO</span>
-                        {q.requiresEvidenceIfNo && <span style={{ fontSize: '.72rem', color: '#d97706', alignSelf: 'center' }}>Evidence photo on NO (optional)</span>}
+                        {q.requiresEvidenceIfNo && <span style={{ fontSize: '.72rem', color: '#d97706', alignSelf: 'center' }}>Evidence required if NO</span>}
                       </div>
                     )}
                     {q.type === 'TEXT' && (
@@ -828,6 +842,7 @@ function TemplateWizard({ editTemplate, onSuccess, onCancel, initialType, initia
       const questions = data.questions.map((q, i) => ({
         key: q.key.trim(),
         label: q.label.trim(),
+        category: (q.category || 'General').trim() || 'General',
         type: q.type,
         required: q.required,
         requiresEvidenceIfNo: q.requiresEvidenceIfNo || false,

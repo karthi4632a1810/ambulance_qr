@@ -15,6 +15,7 @@ import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api/axios';
 import Spinner from '../../components/Spinner';
+import Icon from '../../components/Icon';
 
 export default function AuditLanding() {
   const { numberPlate } = useParams();
@@ -47,16 +48,16 @@ export default function AuditLanding() {
 
   if (error) {
     return (
-      <div className="row justify-content-center mt-5">
-        <div className="col-md-6 text-center">
-          <div style={{ fontSize: '4rem' }}>❌</div>
-          <h3 className="text-danger mt-3">Unable to Open Ambulance</h3>
-          <p className="text-muted">{error}</p>
-          <p className="small text-muted">
-            If you scanned a sticker, it may have been rotated by an administrator, or the ambulance may be inactive.
-          </p>
-          <Link to="/scan" className="btn btn-outline-danger mt-2">Back to Scan / Manual Entry</Link>
-        </div>
+      <div className="audit-section-card empty-state anim-fade-up" style={{ maxWidth: 520, margin: '2rem auto' }}>
+        <div className="empty-icon"><Icon name="alert" size={34} /></div>
+        <h3 className="mt-2">Unable to Open Ambulance</h3>
+        <p className="text-muted">{error}</p>
+        <p className="small text-muted">
+          If you scanned a sticker, it may have been rotated by an administrator, or the ambulance may be inactive.
+        </p>
+        <Link to="/scan" className="btn-hero mt-2">
+          <Icon name="arrowLeft" size={15} /> Back to Scan / Manual Entry
+        </Link>
       </div>
     );
   }
@@ -71,52 +72,55 @@ export default function AuditLanding() {
 
   return (
     <div className="row justify-content-center audit-landing-wrap">
-      <div className="col-12 col-md-7 col-lg-5 px-2 px-md-3">
+      <div className="col-12 col-md-8 col-lg-5 px-0">
 
         {/* Ambulance card */}
-        <div className="card border-danger border-3 shadow mb-4">
-          <div className="card-body text-center py-4">
-            <div style={{ fontSize: '3rem' }}>🚑</div>
-            <h2 className="fw-bold text-danger mt-2 mb-1">{ambulance.numberPlate}</h2>
-            <div className="d-flex justify-content-center gap-2 mb-3">
-              <span className="badge bg-dark fs-6">{ambulance.type}</span>
-              {ambulance.station && (
-                <span className="badge bg-secondary fs-6">📍 {ambulance.station}</span>
-              )}
-              <span className={`badge bg-${ambulance.isActive ? 'success' : 'danger'} fs-6`}>
-                {ambulance.isActive ? 'Active' : 'Inactive'}
-              </span>
-            </div>
-            <p className="text-muted small mb-0">
-              QR last rotated: {ambulance.lastQrRotatedAt
-                ? new Date(ambulance.lastQrRotatedAt).toLocaleDateString()
-                : 'N/A'}
-            </p>
+        <div className="audit-hero anim-fade-up">
+          <div className="audit-hero-icon">
+            <Icon name="ambulance" size={34} strokeWidth={1.7} />
           </div>
+          <div className="section-label" style={{ marginBottom: '.25rem' }}>Ambulance</div>
+          <h2 className="audit-plate mb-2" style={{ fontSize: '1.4rem' }}>{ambulance.numberPlate}</h2>
+          <div className="d-flex justify-content-center flex-wrap gap-2 mb-3">
+            <span className="badge bg-dark">{ambulance.type}</span>
+            {ambulance.station && (
+              <span className="badge bg-light text-dark border d-inline-flex align-items-center gap-1">
+                <Icon name="pin" size={12} /> {ambulance.station}
+              </span>
+            )}
+            <span className={`badge ${ambulance.isActive ? 'bg-success' : 'bg-danger'}`}>
+              {ambulance.isActive ? 'Active' : 'Inactive'}
+            </span>
+          </div>
+          <p className="text-muted small mb-0">
+            QR last rotated: {ambulance.lastQrRotatedAt
+              ? new Date(ambulance.lastQrRotatedAt).toLocaleDateString()
+              : 'N/A'}
+          </p>
         </div>
 
         {/* Checklist summary */}
-        <div className="card border-0 shadow-sm mb-4">
-          <div className="card-body">
-            <h5 className="fw-bold mb-3">📋 {template.name}</h5>
-            <div className="row g-2 text-center">
-              {[
-                { label: 'Questions', value: template.questions.length, color: 'primary' },
-                { label: 'Required', value: requiredCount, color: 'danger' },
-                { label: 'Yes/No', value: yesnoCount, color: 'warning' },
-              ].map((s) => (
-                <div key={s.label} className="col-4">
-                  <div className={`border border-${s.color} rounded p-2`}>
-                    <div className={`fw-bold fs-4 text-${s.color}`}>{s.value}</div>
-                    <div className="small text-muted">{s.label}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <p className="text-muted small mt-3 mb-0">
-              Template version {template.version}
-            </p>
+        <div className="audit-section-card anim-fade-up anim-delay-1">
+          <div className="audit-section-title">
+            <Icon name="clipboard" size={17} /> {template.name}
           </div>
+          <div className="row g-2 text-center">
+            {[
+              { label: 'Questions', value: template.questions.length, color: 'var(--primary)' },
+              { label: 'Required', value: requiredCount, color: 'var(--danger)' },
+              { label: 'Yes/No', value: yesnoCount, color: 'var(--warning)' },
+            ].map((s) => (
+              <div key={s.label} className="col-4">
+                <div className="audit-stat-tile">
+                  <div className="audit-stat-tile-value" style={{ color: s.color }}>{s.value}</div>
+                  <div className="audit-stat-tile-label">{s.label}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="text-muted small mt-3 mb-0">
+            Template version {template.version}
+          </p>
         </div>
 
         {/* Role & active status check — only EMT can submit on active ambulances */}
@@ -131,14 +135,15 @@ export default function AuditLanding() {
         ) : (
           <Link
             to={fillUrl}
-            className="btn btn-danger w-100 py-3 fw-bold fs-5 shadow"
+            className="btn-hero w-100 py-3 fw-bold"
+            style={{ fontSize: '1rem', borderRadius: 14 }}
           >
-            Start Audit →
+            Start Audit <Icon name="arrowRight" size={18} />
           </Link>
         )}
 
         <div className="text-center mt-3">
-          <Link to="/audits" className="text-muted small">View Audit Log</Link>
+          <Link to="/audits" className="audit-log-empty-link small">View Audit Log</Link>
         </div>
       </div>
     </div>

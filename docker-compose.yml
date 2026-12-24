@@ -1,5 +1,5 @@
 services:
-  # MongoDB — data in volume mongo_data
+  # MongoDB — persistent data in volume mongo_data
   mongo:
     image: mongo:7
     container_name: ambulance_mongo
@@ -8,20 +8,27 @@ services:
       - mongo_data:/data/db
     environment:
       MONGO_INITDB_DATABASE: ambulance_qr
-    # Bind to loopback only so MongoDB is never exposed on public/LAN interfaces.
-    # For production with a fresh volume, also enable MONGO_INITDB_ROOT_USERNAME/PASSWORD
-    # and authenticate MONGO_URI accordingly.
+    # Bound to loopback only so MongoDB is never exposed publicly.
+    # For production with a fresh volume, configure MONGO_INITDB_ROOT_USERNAME/PASSWORD
+    # via docker-compose.override.yml (see docs/DEPLOYMENT.md).
     ports:
       - "127.0.0.1:3010:27017"
     networks:
       - app_net
+    mem_limit: 1g
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     healthcheck:
       test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # API server — uses Docker MongoDB
+  # API server — non-root node user with Chromium for PDF export
   server:
     build:
       context: ./server
@@ -39,11 +46,24 @@ services:
     volumes:
       - uploads_data:/app/uploads
     ports:
-      - "2010:5000"
+      - "127.0.0.1:2010:5000"
     networks:
       - app_net
+    mem_limit: 1g
+    cpus: 1.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
-  # React client — nginx serves the build and proxies /api and /uploads to the server
+  # React client — nginx serves the build, proxies /api, and blocks raw /uploads
   client:
     build:
       context: ./client
@@ -53,11 +73,24 @@ services:
     container_name: ambulance_client
     restart: unless-stopped
     depends_on:
-      - server
+      server:
+        condition: service_healthy
     ports:
-      - "1010:80"
+      - "127.0.0.1:1010:80"
     networks:
       - app_net
+    mem_limit: 256m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
 
 volumes:
   mongo_data:

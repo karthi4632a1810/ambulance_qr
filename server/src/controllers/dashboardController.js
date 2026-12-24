@@ -1,5 +1,6 @@
 const Ambulance = require('../models/Ambulance');
 const TripAudit = require('../models/TripAudit');
+const CorrectiveAction = require('../models/CorrectiveAction');
 
 /**
  * GET /api/dashboard/summary
@@ -13,7 +14,9 @@ const getDashboardSummary = async (req, res) => {
     match.emtUserId = req.user._id;
   }
 
-  const [ambulances, auditAgg] = await Promise.all([
+  const now = new Date();
+
+  const [ambulances, auditAgg, actionAgg] = await Promise.all([
     Ambulance.countDocuments({}),
     TripAudit.aggregate([
       { $match: match },
@@ -34,6 +37,37 @@ const getDashboardSummary = async (req, res) => {
         },
       },
     ]),
+    req.user.role === 'EMT'
+      ? Promise.resolve([])
+      : CorrectiveAction.aggregate([
+          { $unwind: '$issues' },
+          {
+            $group: {
+              _id: null,
+              open: { $sum: { $cond: [{ $eq: ['$issues.status', 'OPEN'] }, 1, 0] } },
+              inProgress: { $sum: { $cond: [{ $eq: ['$issues.status', 'IN_PROGRESS'] }, 1, 0] } },
+              pendingVerification: {
+                $sum: { $cond: [{ $eq: ['$issues.status', 'PENDING_VERIFICATION'] }, 1, 0] },
+              },
+              closed: { $sum: { $cond: [{ $eq: ['$issues.status', 'CLOSED'] }, 1, 0] } },
+              overdue: {
+                $sum: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $ne: ['$issues.status', 'CLOSED'] },
+                        { $ne: ['$issues.dueDate', null] },
+                        { $lt: ['$issues.dueDate', now] },
+                      ],
+                    },
+                    1,
+                    0,
+                  ],
+                },
+              },
+            },
+          },
+        ]),
   ]);
 
   const row = auditAgg[0] || {
@@ -42,6 +76,14 @@ const getDashboardSummary = async (req, res) => {
     needAction: 0,
     submitted: 0,
     closed: 0,
+  };
+
+  const actions = actionAgg[0] || {
+    open: 0,
+    inProgress: 0,
+    pendingVerification: 0,
+    closed: 0,
+    overdue: 0,
   };
 
   const avgScore =
@@ -56,6 +98,13 @@ const getDashboardSummary = async (req, res) => {
       submitted: row.submitted,
       closed: row.closed,
       avgScore,
+      correctiveActions: {
+        open: actions.open,
+        inProgress: actions.inProgress,
+        pendingVerification: actions.pendingVerification,
+        closed: actions.closed,
+        overdue: actions.overdue,
+      },
     },
   });
 };

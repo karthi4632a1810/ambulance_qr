@@ -62,24 +62,44 @@ function EvidenceButton({ url, className = 'btn btn-xs btn-outline-secondary btn
 
 function ResponseRow({ question, response }) {
   const val = response?.value;
-  const isYesNo = question?.type === 'YESNO';
+  const qType = response?.questionType || question?.type;
+  const qLabel = response?.questionLabel || question?.label || response?.key;
+  const isYesNo = qType === 'YESNO';
   const isNo = isYesNo && val === 'NO';
+  const urls = Array.isArray(response?.evidenceUrls) && response.evidenceUrls.length > 0
+    ? response.evidenceUrls
+    : response?.evidenceUrl
+      ? [response.evidenceUrl]
+      : [];
 
   return (
     <tr className={isNo ? 'table-danger' : ''}>
       <td className="small text-muted align-top" style={{ width: 28 }}>{question?.order != null ? question.order + 1 : '—'}</td>
-      <td className="small align-top">{question?.label ?? response?.key}</td>
+      <td className="small align-top">
+        <div>{qLabel}</div>
+        {response?.category && response.category !== 'General' && (
+          <span className="badge bg-light text-secondary border mt-1" style={{ fontSize: '.62rem' }}>
+            {response.category}
+          </span>
+        )}
+      </td>
       <td className="align-top">
         {isYesNo ? (
           <span className={`badge bg-${val === 'YES' ? 'success' : val === 'NO' ? 'danger' : 'secondary'}`}>
-            {val ?? '—'}
+            {val === 'NA' ? 'N/A' : (val ?? '—')}
           </span>
+        ) : qType === 'PHOTO' ? (
+          <span className="small text-muted">{urls.length > 0 ? 'Photo attached' : '—'}</span>
         ) : (
           <span className="small">{val ?? <span className="text-muted">—</span>}</span>
         )}
       </td>
       <td className="align-top">
-        {response?.evidenceUrl && <EvidenceButton url={response.evidenceUrl} />}
+        <div className="d-flex flex-wrap gap-1">
+          {urls.map((u, idx) => (
+            <EvidenceButton key={u + idx} url={u} />
+          ))}
+        </div>
       </td>
     </tr>
   );
@@ -87,26 +107,37 @@ function ResponseRow({ question, response }) {
 
 function ResponseCard({ question, response }) {
   const val = response?.value;
-  const isYesNo = question?.type === 'YESNO';
+  const qType = response?.questionType || question?.type;
+  const qLabel = response?.questionLabel || question?.label || response?.key;
+  const isYesNo = qType === 'YESNO';
   const isNo = isYesNo && val === 'NO';
+  const urls = Array.isArray(response?.evidenceUrls) && response.evidenceUrls.length > 0
+    ? response.evidenceUrls
+    : response?.evidenceUrl
+      ? [response.evidenceUrl]
+      : [];
 
   return (
     <div className={`audit-response-card ${isNo ? 'audit-response-card--no' : ''}`}>
       <div className="audit-response-card-num">{question?.order != null ? question.order + 1 : '—'}</div>
       <div className="audit-response-card-body">
-        <div className="audit-response-card-label">{question?.label ?? response?.key}</div>
+        <div className="audit-response-card-label">{qLabel}</div>
         <div className="audit-response-card-answer">
           {isYesNo ? (
             <span className={`badge bg-${val === 'YES' ? 'success' : val === 'NO' ? 'danger' : 'secondary'}`}>
-              {val ?? '—'}
+              {val === 'NA' ? 'N/A' : (val ?? '—')}
             </span>
+          ) : qType === 'PHOTO' ? (
+            <span className="small text-muted">{urls.length > 0 ? 'Photo attached' : '—'}</span>
           ) : (
             <span className="small">{val ?? <span className="text-muted">—</span>}</span>
           )}
         </div>
-        {response?.evidenceUrl && (
-          <EvidenceButton url={response.evidenceUrl} className="audit-response-card-evidence border-0" />
-        )}
+        <div className="d-flex flex-wrap gap-1 mt-1">
+          {urls.map((u, idx) => (
+            <EvidenceButton key={u + idx} url={u} className="audit-response-card-evidence border-0" />
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -167,7 +198,7 @@ export default function AuditDetail() {
                 <dt className="col-5 text-muted">Submitted</dt>
                 <dd className="col-7">{audit.submittedAt ? new Date(audit.submittedAt).toLocaleString() : '—'}</dd>
                 <dt className="col-5 text-muted">Template</dt>
-                <dd className="col-7">{template?.name ?? '—'} v{audit.templateVersion ?? template?.version ?? '—'}</dd>
+                <dd className="col-7">{audit.templateName ?? template?.name ?? '—'} v{audit.templateVersion ?? template?.version ?? '—'}</dd>
               </dl>
             </div>
           </div>
@@ -185,6 +216,22 @@ export default function AuditDetail() {
                 <dd className="col-7">{audit.tripMeta?.from || '—'}</dd>
                 <dt className="col-5 text-muted">To</dt>
                 <dd className="col-7">{audit.tripMeta?.to || '—'}</dd>
+                {(audit.tripMeta?.distanceText || audit.tripMeta?.durationText) && (
+                  <>
+                    <dt className="col-5 text-muted">Distance</dt>
+                    <dd className="col-7">{audit.tripMeta?.distanceText || '—'}</dd>
+                    <dt className="col-5 text-muted">Est. Time</dt>
+                    <dd className="col-7">{audit.tripMeta?.durationText || '—'}</dd>
+                  </>
+                )}
+                {audit.geo?.latitude != null && audit.geo?.longitude != null && (
+                  <>
+                    <dt className="col-5 text-muted">GPS</dt>
+                    <dd className="col-7 small font-monospace">
+                      {audit.geo.latitude.toFixed(5)}, {audit.geo.longitude.toFixed(5)}
+                    </dd>
+                  </>
+                )}
               </dl>
             </div>
           </div>
@@ -266,17 +313,47 @@ export default function AuditDetail() {
               <div className="card-body">
                 {(action.issues ?? []).map((issue) => (
                   <div key={issue.key} className="border-bottom pb-3 mb-3">
-                    <div className="d-flex gap-2 mb-1">
-                      <span className={`badge bg-${issue.status === 'CLOSED' ? 'success' : 'danger'}`}>
+                    <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
+                      <span className={`badge bg-${issue.status === 'CLOSED' ? 'success' : issue.status === 'IN_PROGRESS' ? 'info text-dark' : 'danger'}`}>
                         {issue.status}
                       </span>
+                      {issue.priority && (
+                        <span className={`badge bg-${issue.priority === 'CRITICAL' || issue.priority === 'HIGH' ? 'danger' : 'secondary'}`}>
+                          {issue.priority}
+                        </span>
+                      )}
+                      {issue.dueDate && issue.status !== 'CLOSED' && new Date(issue.dueDate) < new Date() && (
+                        <span className="badge bg-dark">OVERDUE</span>
+                      )}
                       <strong className="small">{issue.issueText}</strong>
                     </div>
+                    <div className="small text-muted d-flex flex-wrap gap-3 mb-1">
+                      {issue.assignedTo?.name && <span>Assignee: <strong>{issue.assignedTo.name}</strong></span>}
+                      {issue.dueDate && <span>Due: <strong>{new Date(issue.dueDate).toLocaleDateString()}</strong></span>}
+                      {issue.verifiedBy?.name && <span>Verified by: <strong>{issue.verifiedBy.name}</strong></span>}
+                    </div>
                     {issue.actionText && (
-                      <p className="small text-muted mb-1">Action: {issue.actionText}</p>
+                      <p className="small text-muted mb-1">Resolution: {issue.actionText}</p>
                     )}
                     {issue.evidenceUrl && (
-                      <EvidenceButton url={issue.evidenceUrl} className="btn btn-sm btn-outline-secondary btn-xs" />
+                      <EvidenceButton url={issue.evidenceUrl} className="btn btn-sm btn-outline-secondary btn-xs mb-2" />
+                    )}
+                    {Array.isArray(issue.history) && issue.history.length > 0 && (
+                      <details className="small mt-1">
+                        <summary className="text-muted" style={{ cursor: 'pointer' }}>
+                          History ({issue.history.length})
+                        </summary>
+                        <ul className="mb-0 mt-1 ps-3 text-muted">
+                          {issue.history.map((h, i) => (
+                            <li key={i}>
+                              <strong>{h.status}</strong> — {h.action}
+                              {h.actorName ? ` (${h.actorName})` : ''}
+                              {h.at ? ` · ${new Date(h.at).toLocaleString()}` : ''}
+                              {h.note ? `: "${h.note}"` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
                     )}
                   </div>
                 ))}

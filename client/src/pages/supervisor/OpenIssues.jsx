@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api/axios';
 import Spinner from '../../components/Spinner';
+import Icon from '../../components/Icon';
 
 /** Returns a human-readable "X days ago" string. */
 function ageLabel(dateStr) {
@@ -42,8 +43,8 @@ export default function OpenIssues() {
       return (a.tripAuditId?.complianceScore ?? 100) - (b.tripAuditId?.complianceScore ?? 100);
     }
     if (sort === 'issues') {
-      const aOpen = a.issues.filter((i) => i.status === 'OPEN').length;
-      const bOpen = b.issues.filter((i) => i.status === 'OPEN').length;
+      const aOpen = a.issues.filter((i) => i.status !== 'CLOSED').length;
+      const bOpen = b.issues.filter((i) => i.status !== 'CLOSED').length;
       return bOpen - aOpen;
     }
     // Default: oldest first (most urgent)
@@ -55,29 +56,25 @@ export default function OpenIssues() {
       <div className="page-banner anim-fade-up">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
           <div>
-            <p className="section-label mb-1" style={{ color: 'rgba(255,255,255,.7)' }}>Supervisor</p>
-            <h2 style={{ fontWeight: 900, letterSpacing: '-.04em' }}>Corrective Actions</h2>
-            <p style={{ margin: 0, opacity: .85, fontSize: '.9rem' }}>
+            <p className="section-label mb-1" style={{ color: '#8fe6dd' }}>Supervisor</p>
+            <h2>Corrective Actions</h2>
+            <p style={{ fontSize: '.9rem' }}>
               {actions.length > 0 ? `${actions.length} pending resolution` : 'All issues resolved'}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: '.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="banner-actions">
             <select
-              className="form-select form-select-sm"
+              className="form-select form-select-sm banner-select"
               value={sort}
               onChange={(e) => setSort(e.target.value)}
-              style={{ background: 'rgba(255,255,255,.15)', border: '1px solid rgba(255,255,255,.3)', color: '#fff', borderRadius: 8, width: 'auto' }}
+              aria-label="Sort corrective actions"
             >
-              <option value="date" style={{ color: '#000' }}>Sort: Oldest first</option>
-              <option value="compliance" style={{ color: '#000' }}>Sort: Lowest compliance</option>
-              <option value="issues" style={{ color: '#000' }}>Sort: Most issues</option>
+              <option value="date">Sort: Oldest first</option>
+              <option value="compliance">Sort: Lowest compliance</option>
+              <option value="issues">Sort: Most issues</option>
             </select>
-            <button
-              onClick={fetchActions}
-              disabled={loading}
-              style={{ background: 'rgba(255,255,255,.2)', border: '1.5px solid rgba(255,255,255,.3)', color: '#fff', borderRadius: 8, padding: '.4rem .75rem', cursor: 'pointer', fontSize: '.85rem' }}
-            >
-              🔄 Refresh
+            <button className="banner-btn" onClick={fetchActions} disabled={loading}>
+              <Icon name="refresh" size={15} /> Refresh
             </button>
           </div>
         </div>
@@ -88,20 +85,14 @@ export default function OpenIssues() {
       {loading ? <Spinner /> : (
         <>
           {sorted.length === 0 ? (
-            <div className="text-center py-5">
-              <div style={{ fontSize: '4rem' }}>✅</div>
-              <h5 className="mt-3 text-success">All Clear!</h5>
-              <p className="text-muted">No open corrective actions. Keep up the good work!</p>
+            <div className="audit-section-card empty-state">
+              <div className="empty-icon"><Icon name="check" size={34} /></div>
+              <h5 className="text-success">All Clear!</h5>
+              <p className="text-muted mb-0">No open corrective actions. Keep up the good work!</p>
             </div>
           ) : (
             <>
-            <div className="d-none d-md-block" style={{
-              background: 'var(--card-bg)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--card-border)',
-              boxShadow: 'var(--shadow-sm)',
-              overflow: 'hidden',
-            }}>
+            <div className="d-none d-md-block audit-log-panel">
               <div style={{ overflowX: 'auto' }}>
                 <table className="table qr-table mb-0" style={{ minWidth: 720 }}>
                   <thead>
@@ -119,7 +110,8 @@ export default function OpenIssues() {
                   <tbody>
                     {sorted.map((action) => {
                       const audit = action.tripAuditId;
-                      const openIssues = action.issues.filter((i) => i.status === 'OPEN');
+                      const openIssues = action.issues.filter((i) => i.status !== 'CLOSED');
+                      const hasOverdue = openIssues.some((i) => i.isOverdue);
                       const openCount = openIssues.length;
                       const ageColor = ageBadgeColor(action.createdAt);
                       const ageTextClass = ageColor === 'danger' ? 'text-white' : 'text-dark';
@@ -130,15 +122,25 @@ export default function OpenIssues() {
                         <tr key={action._id}>
                           <td style={{ fontWeight: 700, color: 'var(--primary-dark)' }}>
                             {audit?.ambulanceNumberPlate ?? '—'}
+                            {hasOverdue && (
+                              <div className="mt-1">
+                                <span className="badge bg-dark" style={{ fontSize: '.62rem' }}>OVERDUE</span>
+                              </div>
+                            )}
                           </td>
                           <td>
                             <span className="badge bg-dark" style={{ fontSize: '.75rem' }}>{audit?.ambulanceType ?? '—'}</span>
                           </td>
-                          <td style={{ maxWidth: 220 }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '.2rem' }}>
+                          <td style={{ maxWidth: 260 }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '.25rem' }}>
                               {openIssues.slice(0, 2).map((issue) => (
                                 <div key={issue.key} style={{ display: 'flex', alignItems: 'center', gap: '.35rem', fontSize: '.8125rem' }}>
-                                  <span className="badge bg-warning text-dark" style={{ fontSize: '.65rem', flexShrink: 0 }}>OPEN</span>
+                                  <span
+                                    className={`badge bg-${issue.status === 'IN_PROGRESS' ? 'info text-dark' : issue.status === 'PENDING_VERIFICATION' ? 'primary' : 'warning text-dark'}`}
+                                    style={{ fontSize: '.62rem', flexShrink: 0 }}
+                                  >
+                                    {issue.priority || issue.status}
+                                  </span>
                                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={issue.issueText}>{issue.issueText}</span>
                                 </div>
                               ))}
@@ -197,17 +199,17 @@ export default function OpenIssues() {
             <div className="d-md-none d-flex flex-column gap-3">
               {sorted.map((action) => {
                 const audit = action.tripAuditId;
-                const openIssues = action.issues.filter((i) => i.status === 'OPEN');
+                const openIssues = action.issues.filter((i) => i.status !== 'CLOSED');
                 const ageColor = ageBadgeColor(action.createdAt);
                 const ageTextClass = ageColor === 'danger' ? 'text-white' : 'text-dark';
                 const complianceScore = audit?.complianceScore ?? 0;
                 const complianceClass = complianceScore >= 80 ? 'success' : complianceScore >= 50 ? 'warning' : 'danger';
 
                 return (
-                  <div key={action._id} className="card border-0 shadow-sm">
-                    <div className="card-body">
+                  <div key={action._id} className="audit-log-card">
+                    <div>
                       <div className="d-flex justify-content-between align-items-center mb-2">
-                        <strong className="text-danger">{audit?.ambulanceNumberPlate ?? '—'}</strong>
+                        <span className="audit-log-card-plate">{audit?.ambulanceNumberPlate ?? '—'}</span>
                         <span className={`badge bg-${ageColor} ${ageTextClass}`}>
                           {ageLabel(action.createdAt)}
                         </span>
@@ -228,7 +230,7 @@ export default function OpenIssues() {
                       {audit?._id ? (
                         <div className="d-flex gap-2">
                           <Link to={`/supervisor/actions/${audit._id}`} className="btn btn-warning btn-sm fw-semibold flex-grow-1">
-                            Resolve
+                            <Icon name="alert" size={14} /> Resolve
                           </Link>
                           <Link to={`/audits/${audit._id}`} className="btn btn-outline-secondary btn-sm">
                             Audit

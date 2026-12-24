@@ -7,6 +7,7 @@ const questionSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, trim: true },
     label: { type: String, required: true, trim: true },
+    category: { type: String, trim: true, default: 'General' },
     type: { type: String, enum: QUESTION_TYPES, required: true },
     required: { type: Boolean, default: true },
     options: { type: [String], default: [] },          // for DROPDOWN

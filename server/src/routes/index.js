@@ -11,6 +11,7 @@ const auditRoutes = require('./audits');
 const actionRoutes = require('./actions');
 const uploadRoutes = require('./uploads');
 const reportRoutes = require('./reports');
+const mapsRoutes = require('./maps');
 
 const router = Router();
 
@@ -33,5 +34,6 @@ router.use('/audits', auditRoutes);
 router.use('/actions', actionRoutes);
 router.use('/uploads', uploadRoutes);
 router.use('/reports', reportRoutes);
+router.use('/maps', mapsRoutes);
 
 module.exports = router;

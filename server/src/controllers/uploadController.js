@@ -1,8 +1,12 @@
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const Evidence = require('../models/Evidence');
 const TripAudit = require('../models/TripAudit');
 const CorrectiveAction = require('../models/CorrectiveAction');
-const { UPLOADS_DIR } = require('../middleware/upload');
+const { UPLOADS_DIR, sanitizeOriginalName } = require('../middleware/upload');
+const { recordSecurityEvent } = require('../utils/securityLog');
+const logger = require('../utils/logger');
 
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9._-]+\.(jpe?g|png|webp)$/i;
 
@@ -50,7 +54,13 @@ const hasValidImageSignature = (filePath) => {
   }
 };
 
-const uploadEvidence = (req, res, next) => {
+const computeFileSha256 = (filePath) => {
+  const hash = crypto.createHash('sha256');
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex');
+};
+
+const uploadEvidence = async (req, res, next) => {
   if (!req.file) {
     const err = new Error('No file uploaded');
     err.statusCode = 400;
@@ -59,16 +69,53 @@ const uploadEvidence = (req, res, next) => {
 
   if (!hasValidImageSignature(req.file.path)) {
     fs.unlink(req.file.path, () => {});
+    logger.warn({ userId: req.user?._id, mime: req.file.mimetype }, 'Rejected upload with invalid magic bytes');
+    await recordSecurityEvent({
+      event: 'UPLOAD_REJECTED',
+      req,
+      targetType: 'Evidence',
+      meta: { reason: 'invalid_magic_bytes', mime: req.file.mimetype },
+    });
     const err = new Error('Invalid image file content. Only real JPEG, PNG, and WEBP images are allowed.');
     err.statusCode = 400;
     return next(err);
   }
 
   const fileUrl = `/uploads/${req.file.filename}`;
-  res.status(201).json({ success: true, url: fileUrl, filename: req.file.filename });
+  const ext = path.extname(req.file.filename).toLowerCase();
+  const mimeType = MIME_BY_EXT[ext] || req.file.mimetype;
+  const sha256 = computeFileSha256(req.file.path);
+
+  const evidence = await Evidence.create({
+    filename: req.file.filename,
+    url: fileUrl,
+    originalName: sanitizeOriginalName(req.file.originalname),
+    mimeType,
+    sizeBytes: req.file.size,
+    sha256,
+    uploadedBy: req.user._id,
+    status: 'PENDING',
+  });
+
+  await recordSecurityEvent({
+    event: 'UPLOAD_CREATED',
+    req,
+    targetType: 'Evidence',
+    targetId: evidence._id,
+    meta: { mimeType, sizeBytes: req.file.size },
+  });
+
+  res.status(201).json({
+    success: true,
+    evidenceId: evidence._id,
+    url: fileUrl,
+    filename: req.file.filename,
+    mimeType,
+    sizeBytes: req.file.size,
+  });
 };
 
-/** Authenticated, role-checked delivery of uploaded evidence photos. */
+/** Authenticated, role- and ownership-checked delivery of uploaded evidence photos. */
 const getEvidence = async (req, res, next) => {
   const { filename } = req.params;
   if (!filename || filename.includes('..') || !SAFE_FILENAME_RE.test(filename)) {
@@ -78,32 +125,58 @@ const getEvidence = async (req, res, next) => {
   }
 
   const evidenceUrl = `/uploads/${filename}`;
+  const evidenceDoc = await Evidence.findOne({ filename }).lean();
 
-  // EMTs may only access evidence attached to their own audits (or linked actions)
+  if (evidenceDoc?.status === 'DELETED') {
+    const err = new Error('Evidence file not found');
+    err.statusCode = 404;
+    return next(err);
+  }
+
+  // Ownership check: EMTs may view their own PENDING uploads or evidence linked to their audits
   if (req.user.role === 'EMT') {
-    const ownAudit = await TripAudit.findOne({
-      emtUserId: req.user._id,
-      'responses.evidenceUrl': evidenceUrl,
-    }).select('_id').lean();
+    const isOwnPending =
+      evidenceDoc &&
+      evidenceDoc.status === 'PENDING' &&
+      String(evidenceDoc.uploadedBy) === String(req.user._id);
 
-    if (!ownAudit) {
-      const ownAuditIds = await TripAudit.find({ emtUserId: req.user._id })
-        .select('_id')
-        .lean();
-      const ids = ownAuditIds.map((a) => a._id);
-      const linkedAction = ids.length
-        ? await CorrectiveAction.findOne({
-            tripAuditId: { $in: ids },
-            'issues.evidenceUrl': evidenceUrl,
-          }).select('_id').lean()
-        : null;
+    if (!isOwnPending) {
+      const ownAudit = await TripAudit.findOne({
+        emtUserId: req.user._id,
+        $or: [
+          { 'responses.evidenceUrl': evidenceUrl },
+          { 'responses.evidenceUrls': evidenceUrl },
+        ],
+      }).select('_id').lean();
 
-      if (!linkedAction) {
-        const err = new Error('Access denied');
-        err.statusCode = 403;
-        return next(err);
+      if (!ownAudit) {
+        const ownAuditIds = await TripAudit.find({ emtUserId: req.user._id })
+          .select('_id')
+          .lean();
+        const ids = ownAuditIds.map((a) => a._id);
+        const linkedAction = ids.length
+          ? await CorrectiveAction.findOne({
+              tripAuditId: { $in: ids },
+              'issues.evidenceUrl': evidenceUrl,
+            }).select('_id').lean()
+          : null;
+
+        if (!linkedAction) {
+          const err = new Error('Access denied');
+          err.statusCode = 403;
+          return next(err);
+        }
       }
     }
+  } else if (
+    req.user.role === 'ASSESSOR_VIEW' &&
+    evidenceDoc &&
+    evidenceDoc.status !== 'ATTACHED'
+  ) {
+    // Assessors can only view evidence formally attached to submitted audits/actions
+    const err = new Error('Access denied');
+    err.statusCode = 403;
+    return next(err);
   }
 
   const resolvedPath = path.resolve(UPLOADS_DIR, filename);

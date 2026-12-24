@@ -11,6 +11,7 @@ const questionSchema = z
       .min(1, 'Question key is required')
       .regex(/^[a-z0-9_]+$/, 'Question key must use lowercase letters, numbers, and underscores'),
     label: z.string().trim().min(1, 'Question label is required'),
+    category: z.string().trim().max(60).optional().default('General'),
     type: z.enum(QUESTION_TYPES, { required_error: 'Question type is required' }),
     required: z.boolean().default(true),
     options: z

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import Icon from '../components/Icon';
 
 /** Animated counter that counts up from 0 to value. */
 function Counter({ value }) {
@@ -22,32 +23,39 @@ function Counter({ value }) {
 }
 
 const STAT_DEFS = [
-  { key: 'ambulances',  label: 'Ambulances',     icon: '🚑', color: '#dc2626', bg: '#fef2f2' },
-  { key: 'audits',      label: 'Total Audits',   icon: '📋', color: '#2563eb', bg: '#eff6ff' },
-  { key: 'needAction',  label: 'Need Action',    icon: '⚠️', color: '#d97706', bg: '#fffbeb' },
-  { key: 'avgScore',    label: 'Avg Compliance', icon: '📊', color: '#16a34a', bg: '#f0fdf4', suffix: '%' },
+  { key: 'ambulances', label: 'Ambulances',     icon: 'ambulance', color: '#1d5fd6', bg: '#eaf1fe' },
+  { key: 'audits',     label: 'Total Audits',   icon: 'clipboard', color: '#7c3aed', bg: '#f2ecfe' },
+  { key: 'needAction', label: 'Need Action',    icon: 'alert',     color: '#d98207', bg: '#fff5e4' },
+  { key: 'avgScore',   label: 'Avg Compliance', icon: 'activity',  color: '#0f9d63', bg: '#e6f8ef', suffix: '%' },
 ];
 
 const ROLE_QUICK_LINKS = {
   ADMIN: [
-    { to: '/admin/ambulances', icon: '🚑', label: 'Manage Ambulances', desc: 'Register, update & generate QR codes' },
-    { to: '/admin/templates',  icon: '📋', label: 'Checklist Templates', desc: 'Build & activate audit templates' },
-    { to: '/admin/users',      icon: '👤', label: 'User Management', desc: 'Add & manage system users' },
-    { to: '/reports',          icon: '📊', label: 'CQI Reports', desc: 'Export compliance reports' },
+    { to: '/admin/ambulances', icon: 'ambulance', label: 'Manage Ambulances',  desc: 'Register, update & generate QR codes' },
+    { to: '/admin/templates',  icon: 'template',  label: 'Checklist Templates', desc: 'Build & activate audit templates' },
+    { to: '/admin/users',      icon: 'users',     label: 'User Management',     desc: 'Add & manage system users' },
+    { to: '/reports',          icon: 'chart',     label: 'CQI Reports',         desc: 'Export compliance reports' },
   ],
   SUPERVISOR: [
-    { to: '/supervisor/actions', icon: '⚠️', label: 'Open Issues', desc: 'Review & close corrective actions' },
-    { to: '/audits',             icon: '📄', label: 'Audit Log', desc: 'View all submitted audits' },
-    { to: '/reports',            icon: '📊', label: 'CQI Reports', desc: 'Compliance quality reports' },
+    { to: '/supervisor/actions', icon: 'alert',     label: 'Open Issues',  desc: 'Review & close corrective actions' },
+    { to: '/audits',             icon: 'clipboard', label: 'Audit Log',    desc: 'View all submitted audits' },
+    { to: '/reports',            icon: 'chart',     label: 'CQI Reports',  desc: 'Compliance quality reports' },
   ],
   EMT: [
-    { to: '/scan',   icon: '📷', label: 'Start Audit', desc: 'Scan QR code or enter plate manually' },
-    { to: '/audits', icon: '📄', label: 'My Audits', desc: 'View your submission history' },
+    { to: '/scan',   icon: 'scan',      label: 'Start Audit', desc: 'Scan QR code or enter plate manually' },
+    { to: '/audits', icon: 'clipboard', label: 'My Audits',   desc: 'View your submission history' },
   ],
   ASSESSOR_VIEW: [
-    { to: '/reports', icon: '📊', label: 'CQI Reports', desc: 'View compliance quality reports' },
-    { to: '/audits',  icon: '📄', label: 'Audit Log', desc: 'Browse all audit records' },
+    { to: '/reports', icon: 'chart',     label: 'CQI Reports', desc: 'View compliance quality reports' },
+    { to: '/audits',  icon: 'clipboard', label: 'Audit Log',   desc: 'Browse all audit records' },
   ],
+};
+
+const ROLE_LABEL = {
+  ADMIN: 'Administrator',
+  SUPERVISOR: 'Supervisor',
+  EMT: 'EMT',
+  ASSESSOR_VIEW: 'Assessor',
 };
 
 export default function Dashboard() {
@@ -69,162 +77,131 @@ export default function Dashboard() {
 
   const links = ROLE_QUICK_LINKS[user?.role] || ROLE_QUICK_LINKS.ASSESSOR_VIEW;
   const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening';
+  const showStats = hasRole('ADMIN', 'SUPERVISOR', 'ASSESSOR_VIEW');
+  const roleLabel = ROLE_LABEL[user?.role] || user?.role?.replace('_', ' ') || '';
 
   return (
     <div className="page-shell">
-      {/* Page heading */}
-      <div style={{
-        display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem',
-        marginBottom: '1.5rem',
-      }}>
-        <div>
-          <h2 style={{ fontWeight: 700, fontSize: '1.35rem', color: '#0f172a', marginBottom: '.25rem' }}>
-            {greeting}, {user?.name} 👋
-          </h2>
-          <p style={{ color: '#64748b', fontSize: '.9rem', margin: 0 }}>
-            {user?.role?.replace('_', ' ')} · {user?.station || 'No Station'}
-          </p>
-        </div>
-        <span style={{
-          fontSize: '.7rem', fontWeight: 600, letterSpacing: '.05em',
-          textTransform: 'uppercase', color: 'var(--primary)', background: 'var(--blue-50)',
-          padding: '.3rem .7rem', borderRadius: 8, border: '1px solid var(--blue-100)',
-          alignSelf: 'center',
-        }}>
-          {user?.role?.replace('_', ' ')}
-        </span>
-      </div>
-
-      {/* KPI stat cards — spacious grid */}
-      {(hasRole('ADMIN', 'SUPERVISOR', 'ASSESSOR_VIEW')) && (
-        <div className="row g-3 mb-4">
-          {STAT_DEFS.map((s, i) => (
-            <div key={s.key} className={`col-6 col-lg-3 anim-fade-up anim-delay-${i + 1}`}>
-              <div style={{
-                background: 'var(--card-bg)',
-                border: '1px solid var(--card-border)',
-                borderRadius: 20,
-                padding: '1.25rem 1.25rem',
-                display: 'flex', alignItems: 'center', gap: '1rem',
-                boxShadow: 'var(--shadow-sm)',
-                transition: 'var(--transition)',
-              }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.boxShadow = 'var(--shadow-md)';
-                  e.currentTarget.style.borderColor = '#cbd5e1';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.boxShadow = 'var(--shadow-sm)';
-                  e.currentTarget.style.borderColor = 'var(--card-border)';
-                }}
-              >
-                <div style={{
-                  width: 44, height: 44, borderRadius: 12, flexShrink: 0,
-                  background: s.bg, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: '1.35rem',
-                }}>
-                  {s.icon}
-                </div>
-                <div>
-                  <div style={{ fontSize: '1.5rem', fontWeight: 800, color: s.color, lineHeight: 1.2 }}>
-                    {stats ? <Counter value={stats[s.key]} /> : '—'}{s.suffix ?? ''}
-                  </div>
-                  <div style={{ fontSize: '.75rem', color: '#64748b', fontWeight: 600, marginTop: '.15rem' }}>
-                    {s.label}
-                  </div>
-                </div>
-              </div>
+      {/* Hero greeting */}
+      <section className="dash-hero anim-fade-up">
+        <div className="dash-hero-top">
+          <div style={{ minWidth: 0 }}>
+            <div className="dash-hero-eyebrow">
+              <Icon name="sparkles" size={13} /> Medical Operations
             </div>
-          ))}
-        </div>
-      )}
-
-      {/* Quick Access — flat cards */}
-      <div style={{
-        background: 'var(--card-bg)',
-        border: '1px solid var(--card-border)',
-        borderRadius: 20,
-        overflow: 'hidden',
-        boxShadow: 'var(--shadow-sm)',
-      }}>
-        <div style={{
-          padding: '1rem 1.25rem',
-          borderBottom: '1px solid var(--card-border)',
-          display: 'flex', alignItems: 'center', gap: '.5rem',
-        }}>
-          <span style={{
-            fontSize: '.7rem', fontWeight: 600, letterSpacing: '.08em',
-            textTransform: 'uppercase', color: '#64748b',
-          }}>
-            Quick Access
+            <h2 className="dash-hero-title">
+              {greeting}, {user?.name} 👋
+            </h2>
+            <p className="dash-hero-sub">
+              <span>{roleLabel}</span>
+              <span aria-hidden>·</span>
+              <span>{user?.station || 'No station assigned'}</span>
+            </p>
+          </div>
+          <span className="dash-hero-chip">
+            <Icon name="shield" size={14} /> {roleLabel}
           </span>
         </div>
-        <div style={{
-          padding: '1rem 1.25rem',
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-          gap: '1rem',
-        }}>
-          {links.map((link, i) => (
-            <Link key={link.to + i} to={link.to} style={{ textDecoration: 'none' }}>
-              <div style={{
-                display: 'flex', alignItems: 'center', gap: '1rem',
-                padding: '1rem 1.1rem', borderRadius: 12,
-                border: '1px solid var(--card-border)', background: 'var(--slate-50)',
-                transition: 'var(--transition)', cursor: 'pointer',
-              }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = 'var(--blue-50)';
-                  e.currentTarget.style.borderColor = 'var(--blue-100)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'var(--slate-50)';
-                  e.currentTarget.style.borderColor = 'var(--card-border)';
-                }}
-              >
-                <div style={{
-                  width: 40, height: 40, borderRadius: 12, flexShrink: 0,
-                  background: 'var(--blue-50)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: '1.25rem',
-                }}>
-                  {link.icon}
-                </div>
-                <div>
-                  <div style={{ fontSize: '.9rem', fontWeight: 600, color: '#0f172a', marginBottom: '.15rem' }}>
-                    {link.label}
-                  </div>
-                  <div style={{ fontSize: '.8rem', color: '#64748b' }}>{link.desc}</div>
-                </div>
+
+        {hasRole('EMT') && (
+          <Link to="/scan" className="dash-hero-cta">
+            <Icon name="camera" size={17} />
+            Start an audit
+            <Icon name="arrowRight" size={16} />
+          </Link>
+        )}
+      </section>
+
+      {/* KPI stat cards */}
+      {showStats && (
+        <div className="kpi-grid">
+          {STAT_DEFS.map((s, i) => (
+            <div
+              key={s.key}
+              className={`kpi-card anim-fade-up anim-delay-${i + 1}`}
+              style={{ '--kpi-color': s.color, '--kpi-bg': s.bg }}
+            >
+              <div className="kpi-card-icon">
+                <Icon name={s.icon} size={20} />
               </div>
-            </Link>
+              <div className="kpi-card-value">
+                {stats ? <Counter value={stats[s.key]} /> : '—'}{s.suffix ?? ''}
+              </div>
+              <div className="kpi-card-label">{s.label}</div>
+            </div>
           ))}
         </div>
-      </div>
-
-      {/* EMT quick-start CTA */}
-      {hasRole('EMT') && (
-        <div className="mt-4 anim-fade-up anim-delay-3">
-          <Link to="/scan" style={{ textDecoration: 'none' }}>
-            <div style={{
-              background: 'var(--grad-hero)',
-              borderRadius: 20, padding: '1.25rem 1.5rem',
-              color: '#fff', display: 'flex', alignItems: 'center', gap: '1.25rem',
-              boxShadow: 'var(--shadow-md)',
-              transition: 'var(--transition)',
-            }}
-              onMouseEnter={(e) => { e.currentTarget.style.boxShadow = 'var(--shadow-lg)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.boxShadow = 'var(--shadow-md)'; }}
-            >
-              <div style={{ fontSize: '2.25rem', lineHeight: 1 }}>📷</div>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '1rem', marginBottom: '.2rem' }}>Ready to start an audit?</div>
-                <div style={{ opacity: .9, fontSize: '.85rem' }}>Scan the QR sticker on any ambulance to begin</div>
-              </div>
-              <div style={{ marginLeft: 'auto', fontSize: '1.25rem', opacity: .8 }}>→</div>
-            </div>
-          </Link>
-        </div>
       )}
+
+      {/* Quick access + side panel */}
+      <div className="dash-grid">
+        <div className="dash-panel anim-fade-up anim-delay-2">
+          <div className="dash-panel-head">
+            <div className="dash-panel-title">
+              <span className="dash-panel-title-icon"><Icon name="sparkles" size={16} /></span>
+              Quick Access
+            </div>
+            <span className="dash-panel-sub">{links.length} shortcuts</span>
+          </div>
+          <div className="quick-grid">
+            {links.map((link, i) => (
+              <Link key={link.to + i} to={link.to} className="quick-card">
+                <span className="quick-card-icon"><Icon name={link.icon} size={19} /></span>
+                <span style={{ minWidth: 0 }}>
+                  <span className="quick-card-title" style={{ display: 'block' }}>{link.label}</span>
+                  <span className="quick-card-desc" style={{ display: 'block' }}>{link.desc}</span>
+                </span>
+                <span className="quick-card-arrow"><Icon name="chevronRight" size={17} /></span>
+              </Link>
+            ))}
+          </div>
+        </div>
+
+        <aside className="anim-fade-up anim-delay-3">
+          {hasRole('EMT') ? (
+            <div className="dash-side-panel">
+              <div className="dash-side-title">Ready for your next audit?</div>
+              <p className="dash-side-text">
+                Scan the QR sticker on any ambulance to open its checklist and start.
+              </p>
+              <Link to="/scan" className="dash-side-btn">
+                <Icon name="camera" size={16} /> Open scanner
+              </Link>
+            </div>
+          ) : (
+            <div className="dash-side-panel">
+              <div className="dash-side-title">
+                {user?.role === 'ADMIN' ? 'Keep the fleet audit-ready' : 'Quality insights at a glance'}
+              </div>
+              <p className="dash-side-text">
+                {user?.role === 'ADMIN'
+                  ? 'Review ambulances, manage templates and keep every QR code current.'
+                  : 'Track compliance trends and resolve open corrective actions quickly.'}
+              </p>
+              <Link to={user?.role === 'ADMIN' ? '/admin/ambulances' : '/reports'} className="dash-side-btn">
+                {user?.role === 'ADMIN' ? 'Manage fleet' : 'Open reports'}
+                <Icon name="arrowRight" size={15} />
+              </Link>
+            </div>
+          )}
+
+          <div className="dash-role-card">
+            <div className="section-label" style={{ marginBottom: '.6rem' }}>Session</div>
+            <div className="dash-role-row">
+              <span className="dash-role-key">Signed in as</span>
+              <span className="dash-role-val">{user?.name || 'User'}</span>
+            </div>
+            <div className="dash-role-row">
+              <span className="dash-role-key">Role</span>
+              <span className="dash-role-val">{roleLabel}</span>
+            </div>
+            <div className="dash-role-row">
+              <span className="dash-role-key">Station</span>
+              <span className="dash-role-val">{user?.station || 'Not set'}</span>
+            </div>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }

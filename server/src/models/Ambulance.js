@@ -2,6 +2,15 @@ const mongoose = require('mongoose');
 
 const AMBULANCE_TYPES = ['BLS', 'ALS', 'TRANSPORT'];
 
+const qrRotationHistorySchema = new mongoose.Schema(
+  {
+    rotatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    rotatedAt: { type: Date, default: Date.now },
+    reason: { type: String, trim: true, maxlength: 240, default: '' },
+  },
+  { _id: false }
+);
+
 const ambulanceSchema = new mongoose.Schema(
   {
     numberPlate: {
@@ -19,6 +28,8 @@ const ambulanceSchema = new mongoose.Schema(
     // AES-256-GCM encrypted raw QR token so admins can re-view/download without rotating
     qrTokenEncrypted: { type: String, default: null, select: false },
     lastQrRotatedAt: { type: Date, default: null },
+    lastQrRotatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    qrRotationHistory: { type: [qrRotationHistorySchema], default: [] },
   },
   { timestamps: true }
 );

@@ -40,11 +40,22 @@ const fileFilter = (_req, file, cb) => {
   cb(err);
 };
 
+const getMaxUploadBytes = () => {
+  const mb = Number(process.env.MAX_UPLOAD_SIZE_MB || 5);
+  const clamped = Number.isFinite(mb) && mb > 0 && mb <= 25 ? mb : 5;
+  return Math.round(clamped * 1024 * 1024);
+};
+
+const sanitizeOriginalName = (name = '') =>
+  path.basename(String(name)).replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 120);
+
 const upload = multer({
   storage,
   fileFilter,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
+  limits: { fileSize: getMaxUploadBytes() },
 });
 
 module.exports = upload;
 module.exports.UPLOADS_DIR = UPLOADS_DIR;
+module.exports.getMaxUploadBytes = getMaxUploadBytes;
+module.exports.sanitizeOriginalName = sanitizeOriginalName;

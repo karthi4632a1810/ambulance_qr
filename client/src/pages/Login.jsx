@@ -5,6 +5,9 @@ import { useNavigate, useLocation, useSearchParams, Navigate } from 'react-route
 import { z } from 'zod';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { getSafeReturnTo } from '../utils/qrPath';
+import { extractErrorMessage } from '../utils/errorMessage';
+import Icon from '../components/Icon';
 
 const schema = z.object({
   email: z.string().email('Invalid email'),
@@ -19,20 +22,11 @@ const ROLE_HOME = {
 };
 
 const FEATURES = [
-  { icon: '🔐', text: 'Role-based access control' },
-  { icon: '📋', text: 'Dynamic audit checklists' },
-  { icon: '📊', text: 'Real-time CQI reporting' },
-  { icon: '⚠️', text: 'Corrective action tracking' },
+  { icon: 'shield',   text: 'Role-based access control' },
+  { icon: 'clipboard', text: 'Dynamic audit checklists' },
+  { icon: 'chart',    text: 'Real-time CQI reporting' },
+  { icon: 'alert',    text: 'Corrective action tracking' },
 ];
-
-/** Allow only same-origin relative paths (reject "//evil.com", "\\", control chars, schemes). */
-function getSafeReturnTo(raw) {
-  if (!raw || typeof raw !== 'string') return null;
-  if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\') || /[\x00-\x1f\x7f]/.test(raw)) {
-    return null;
-  }
-  return raw;
-}
 
 export default function Login() {
   const { user, login } = useAuth();
@@ -67,13 +61,7 @@ export default function Login() {
       const from = getSafeReturnTo(location.state?.from?.pathname);
       navigate(returnTo || from || ROLE_HOME[loggedInUser.role] || '/audits', { replace: true });
     } catch (err) {
-      let msg = err.response?.data?.message;
-      if (!msg) {
-        msg = (err.code === 'ERR_NETWORK' || err.message?.toLowerCase().includes('network'))
-          ? 'Cannot reach the server. Please check your connection and try again.'
-          : 'Login failed. Check your credentials.';
-      }
-      setError(msg);
+      setError(extractErrorMessage(err, 'Login failed. Check your credentials.'));
     } finally {
       setLoading(false);
     }
@@ -84,27 +72,19 @@ export default function Login() {
       {/* ── Brand panel ── */}
       <div className="login-brand">
         <div className="login-brand-content anim-fade-up">
-          <div style={{ fontSize: '5rem', marginBottom: '1rem', filter: 'drop-shadow(0 4px 12px rgba(0,0,0,.3))' }}>🚑</div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 900, letterSpacing: '-.04em', marginBottom: '.5rem' }}>
-            AmbulanceQR
-          </h1>
-          <p style={{ opacity: .85, fontSize: '.95rem', marginBottom: '2.5rem' }}>
-            Audit Management System
-          </p>
+          <div className="login-logo" aria-hidden>
+            <Icon name="ambulance" size={30} strokeWidth={1.8} />
+          </div>
+          <h1>AmbulanceQR</h1>
+          <p>Audit Management System</p>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '.75rem', width: '100%', maxWidth: 280 }}>
+          <div className="login-features">
             {FEATURES.map((f, i) => (
-              <div
-                key={f.text}
-                className={`anim-fade-up anim-delay-${i + 1}`}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: '.75rem',
-                  background: 'rgba(255,255,255,.14)', borderRadius: 10,
-                  padding: '.6rem 1rem', backdropFilter: 'blur(4px)',
-                }}
-              >
-                <span style={{ fontSize: '1.2rem' }}>{f.icon}</span>
-                <span style={{ fontSize: '.85rem', fontWeight: 500 }}>{f.text}</span>
+              <div key={f.text} className={`login-feature anim-fade-up anim-delay-${i + 1}`}>
+                <span className="login-feature-icon" aria-hidden>
+                  <Icon name={f.icon} size={16} />
+                </span>
+                <span>{f.text}</span>
               </div>
             ))}
           </div>
@@ -114,110 +94,91 @@ export default function Login() {
       {/* ── Form panel ── */}
       <div className="login-form-side">
         <div className="anim-slide-right" style={{ width: '100%', maxWidth: 420 }}>
-          <div style={{
-            background: '#fff',
-            borderRadius: 24,
-            padding: '2.5rem',
-            boxShadow: '0 20px 60px rgba(29,78,216,.10), 0 4px 16px rgba(0,0,0,.05)',
-          }}>
-            <div style={{ marginBottom: '2rem' }}>
-              <h2 style={{ fontWeight: 900, letterSpacing: '-.04em', marginBottom: '.25rem' }}>Sign In</h2>
-              <p style={{ color: '#6b7280', fontSize: '.9rem', margin: 0 }}>
+          <div className="login-card">
+            <div style={{ marginBottom: '1.6rem' }}>
+              <div className="section-label" style={{ marginBottom: '.35rem' }}>Welcome back</div>
+              <h2>Sign In</h2>
+              <p style={{ color: 'var(--slate-500)', fontSize: '.875rem', margin: 0 }}>
                 Enter your credentials to continue
               </p>
             </div>
 
             {error && (
-              <div className="anim-fade-in" style={{
-                background: '#eff6ff', border: '1px solid #93c5fd',
-                borderRadius: 10, padding: '.75rem 1rem',
-                color: '#1e40af', fontSize: '.875rem',
-                marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '.5rem',
-              }}>
-                <span>⚠️</span> {error}
+              <div className="login-error anim-fade-in" role="alert">
+                <Icon name="alert" size={16} />
+                <span>{error}</span>
               </div>
             )}
 
             <form onSubmit={handleSubmit(onSubmit)} noValidate>
-              <div style={{ marginBottom: '1.25rem' }}>
-                <label style={{ display: 'block', fontWeight: 600, fontSize: '.875rem', marginBottom: '.5rem' }}>
-                  Email address
-                </label>
+              <div className="login-field">
+                <label htmlFor="login-email">Email address</label>
                 <input
+                  id="login-email"
                   type="email"
                   autoComplete="email"
                   placeholder="you@example.com"
+                  className={`login-input ${errors.email ? 'login-input--error' : ''}`}
                   {...register('email')}
-                  style={{
-                    width: '100%', padding: '.7rem 1rem',
-                    border: `1.5px solid ${errors.email ? '#fca5a5' : '#e5e7eb'}`,
-                    borderRadius: 10, fontSize: '.9rem',
-                    outline: 'none', transition: 'all .2s',
-                    background: errors.email ? '#fff5f5' : '#f9fafb',
-                  }}
-                  onFocus={(e) => { e.target.style.borderColor = '#2563eb'; e.target.style.background = '#fff'; e.target.style.boxShadow = '0 0 0 4px rgba(29,78,216,.12)'; }}
-                  onBlur={(e) => { e.target.style.borderColor = errors.email ? '#93c5fd' : '#e2e8f0'; e.target.style.background = errors.email ? '#eff6ff' : '#f9fafb'; e.target.style.boxShadow = 'none'; }}
                 />
-                {errors.email && <p style={{ color: '#1d4ed8', fontSize: '.8rem', marginTop: '.25rem', marginBottom: 0 }}>{errors.email.message}</p>}
+                {errors.email && (
+                  <p style={{ color: '#be123c', fontSize: '.78rem', marginTop: '.3rem', marginBottom: 0 }}>
+                    {errors.email.message}
+                  </p>
+                )}
               </div>
 
-              <div style={{ marginBottom: '1.75rem' }}>
-                <label style={{ display: 'block', fontWeight: 600, fontSize: '.875rem', marginBottom: '.5rem' }}>
-                  Password
-                </label>
+              <div className="login-field" style={{ marginBottom: '1.4rem' }}>
+                <label htmlFor="login-password">Password</label>
                 <input
+                  id="login-password"
                   type="password"
                   autoComplete="current-password"
                   placeholder="••••••••"
+                  className={`login-input ${errors.password ? 'login-input--error' : ''}`}
                   {...register('password')}
-                  style={{
-                    width: '100%', padding: '.7rem 1rem',
-                    border: `1.5px solid ${errors.password ? '#fca5a5' : '#e5e7eb'}`,
-                    borderRadius: 10, fontSize: '.9rem',
-                    outline: 'none', transition: 'all .2s',
-                    background: errors.password ? '#fff5f5' : '#f9fafb',
-                  }}
-                  onFocus={(e) => { e.target.style.borderColor = '#2563eb'; e.target.style.background = '#fff'; e.target.style.boxShadow = '0 0 0 4px rgba(29,78,216,.12)'; }}
-                  onBlur={(e) => { e.target.style.borderColor = errors.password ? '#93c5fd' : '#e2e8f0'; e.target.style.background = errors.password ? '#eff6ff' : '#f9fafb'; e.target.style.boxShadow = 'none'; }}
                 />
-                {errors.password && <p style={{ color: '#1d4ed8', fontSize: '.8rem', marginTop: '.25rem', marginBottom: 0 }}>{errors.password.message}</p>}
+                {errors.password && (
+                  <p style={{ color: '#be123c', fontSize: '.78rem', marginTop: '.3rem', marginBottom: 0 }}>
+                    {errors.password.message}
+                  </p>
+                )}
               </div>
 
               <button
                 type="submit"
                 disabled={loading}
-                className="btn-hero"
-                style={{ width: '100%', fontSize: '1rem', padding: '.8rem' }}
+                className="btn-hero login-submit"
               >
                 {loading ? (
-                  <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '.5rem' }}>
+                  <>
                     <span className="spinner-border spinner-border-sm" />
                     Signing in…
-                  </span>
-                ) : 'Sign In →'}
+                  </>
+                ) : (
+                  <>
+                    Sign In
+                    <Icon name="arrowRight" size={17} />
+                  </>
+                )}
               </button>
             </form>
 
-            <p style={{ textAlign: 'center', color: '#9ca3af', fontSize: '.8rem', marginTop: '1.5rem', marginBottom: 0 }}>
+            <p style={{ textAlign: 'center', color: 'var(--slate-500)', fontSize: '.78rem', marginTop: '1.25rem', marginBottom: 0 }}>
               Contact your administrator to get an account
             </p>
           </div>
 
           {/* Demo credentials — shown only in development builds */}
           {import.meta.env.DEV && (
-            <div style={{
-              marginTop: '1rem', padding: '.85rem 1rem',
-              background: 'rgba(29,78,216,.06)', borderRadius: 12,
-              border: '1px solid rgba(29,78,216,.15)', fontSize: '.75rem', color: '#475569',
-              lineHeight: 1.6,
-            }}>
-              <strong style={{ color: '#1d4ed8' }}>Dev demo accounts</strong>
-              <div style={{ marginTop: '.4rem' }}>
+            <div className="login-demo">
+              <strong style={{ color: 'var(--primary)' }}>Dev demo accounts</strong>
+              <div style={{ marginTop: '.35rem' }}>
                 <div>Admin: admin@ambuqr.com</div>
                 <div>Supervisor: sup.ali@ambuqr.com / sup.nisa@ambuqr.com</div>
                 <div>EMT: emt.karim@ambuqr.com / emt.farid@ambuqr.com / emt.layla@ambuqr.com</div>
                 <div>Assessor: assessor@ambuqr.com</div>
-                <div style={{ color: '#64748b', marginTop: '.25rem' }}>
+                <div style={{ color: 'var(--slate-500)', marginTop: '.25rem' }}>
                   See <code>server/src/seed.js</code> for local seeded passwords.
                 </div>
               </div>

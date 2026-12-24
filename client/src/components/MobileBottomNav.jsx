@@ -6,17 +6,18 @@
 
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import Icon from './Icon';
 
 const MOBILE_BREAKPOINT = 768;
 
 const ITEMS = [
-  { to: '/dashboard', icon: '📊', label: 'Home' },
-  { to: '/scan', icon: '📷', label: 'Scan', roles: ['EMT'] },
-  { to: '/admin/ambulances', icon: '🚑', label: 'Ambulances', roles: ['ADMIN'] },
-  { to: '/admin/templates', icon: '📄', label: 'Templates', roles: ['ADMIN'] },
-  { to: '/supervisor/actions', icon: '⚠️', label: 'Issues', roles: ['SUPERVISOR', 'ADMIN'] },
-  { to: '/reports', icon: '📈', label: 'Reports', roles: ['SUPERVISOR', 'ADMIN', 'ASSESSOR_VIEW'] },
-  { to: '/audits', icon: '📋', label: 'Audits' },
+  { to: '/dashboard', icon: 'home', label: 'Home' },
+  { to: '/scan', icon: 'scan', label: 'Scan', roles: ['EMT'] },
+  { to: '/admin/ambulances', icon: 'ambulance', label: 'Ambulances', roles: ['ADMIN'] },
+  { to: '/admin/templates', icon: 'template', label: 'Templates', roles: ['ADMIN'] },
+  { to: '/supervisor/actions', icon: 'alert', label: 'Issues', roles: ['SUPERVISOR', 'ADMIN'] },
+  { to: '/reports', icon: 'chart', label: 'Reports', roles: ['SUPERVISOR', 'ADMIN', 'ASSESSOR_VIEW'] },
+  { to: '/audits', icon: 'clipboard', label: 'Audits' },
 ];
 
 function getVisibleItems(hasRole) {
@@ -66,7 +67,9 @@ export default function MobileBottomNav({ isMobile, onOpenMenu }) {
             }
             end={item.to === '/dashboard'}
           >
-            <span className="mobile-bottom-nav-icon" aria-hidden>{item.icon}</span>
+            <span className="mobile-bottom-nav-icon" aria-hidden>
+              <Icon name={item.icon} size={20} />
+            </span>
             <span className="mobile-bottom-nav-label">{item.label}</span>
           </NavLink>
         ))}
@@ -76,7 +79,9 @@ export default function MobileBottomNav({ isMobile, onOpenMenu }) {
           onClick={onOpenMenu}
           aria-label="Open menu"
         >
-          <span className="mobile-bottom-nav-icon" aria-hidden>☰</span>
+          <span className="mobile-bottom-nav-icon" aria-hidden>
+            <Icon name="menu" size={20} />
+          </span>
           <span className="mobile-bottom-nav-label">Menu</span>
         </button>
       </div>

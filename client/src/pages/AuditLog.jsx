@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import api from '../api/axios';
 import Spinner from '../components/Spinner';
 import { useAuth } from '../context/AuthContext';
+import Icon from '../components/Icon';
 
 const PAGE_SIZE = 20;
 
@@ -80,20 +81,14 @@ export default function AuditLog() {
         </div>
         {hasRole('EMT') && (
           <Link to="/scan" className="btn-hero audit-log-new-btn">
-            🚑 New Audit
+            <Icon name="plus" size={16} /> New Audit
           </Link>
         )}
       </div>
 
       {error && <div className="alert alert-danger rounded-lg mb-4">{error}</div>}
 
-      <div style={{
-        background: 'var(--card-bg)',
-        borderRadius: 'var(--radius-md)',
-        border: '1px solid var(--card-border)',
-        boxShadow: 'var(--shadow-sm)',
-        overflow: 'hidden',
-      }}>
+      <div className="audit-log-panel">
         {/* Filter row — stacked on mobile, row on desktop */}
         <div className="audit-log-filters">
           <div className="audit-log-filters-grid">
@@ -256,7 +251,8 @@ export default function AuditLog() {
                         )}
                       </div>
                       <Link to={`/audits/${a._id}`} className="audit-log-card-view">
-                        View details →
+                        <span>View details</span>
+                        <Icon name="arrowRight" size={15} />
                       </Link>
                     </li>
                   ))}

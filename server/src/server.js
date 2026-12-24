@@ -5,6 +5,7 @@ const app = require('./app');
 const connectDB = require('./config/db');
 const logger = require('./utils/logger');
 const { validateJwtConfig } = require('./utils/tokenUtils');
+const { cleanupOrphanEvidence } = require('./services/evidenceService');
 
 const PORT = process.env.PORT || 5000;
 
@@ -14,6 +15,21 @@ const start = async () => {
 
   // Connect to MongoDB before accepting traffic
   await connectDB();
+
+  // Periodically clean up unattached PENDING uploads older than configured cutoff (default 24h)
+  const runOrphanCleanup = async () => {
+    try {
+      const result = await cleanupOrphanEvidence();
+      if (result.deletedRecords > 0) {
+        logger.info(result, 'Orphan evidence cleanup completed');
+      }
+    } catch (err) {
+      logger.warn({ err }, 'Orphan evidence cleanup failed');
+    }
+  };
+  runOrphanCleanup();
+  const cleanupTimer = setInterval(runOrphanCleanup, 6 * 60 * 60 * 1000);
+  cleanupTimer.unref();
 
   const server = app.listen(PORT, "0.0.0.0", () => {
     logger.info(

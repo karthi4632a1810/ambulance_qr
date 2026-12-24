@@ -43,6 +43,46 @@ const register = async (req, res, next) => {
   res.status(201).json({ success: true, user });
 };
 
+const REFRESH_COOKIE_NAME = 'ambuqr_refresh';
+
+const parseCookie = (header, name) => {
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) return decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return null;
+};
+
+const setRefreshCookie = (req, res, token) => {
+  const isHttps =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    process.env.COOKIE_SECURE === 'true';
+  res.cookie(REFRESH_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isHttps,
+    path: '/api/auth',
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+};
+
+const clearRefreshCookie = (req, res) => {
+  const isHttps =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    process.env.COOKIE_SECURE === 'true';
+  res.clearCookie(REFRESH_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isHttps,
+    path: '/api/auth',
+  });
+};
+
 const login = async (req, res, next) => {
   const { email, password } = req.body;
 
@@ -87,11 +127,19 @@ const login = async (req, res, next) => {
     targetType: 'User',
     targetId: user._id,
   });
+  setRefreshCookie(req, res, refreshToken);
   res.json({ success: true, accessToken, refreshToken, user });
 };
 
 const refresh = async (req, res, next) => {
-  const { refreshToken } = req.body;
+  const refreshToken =
+    req.body?.refreshToken || parseCookie(req.headers.cookie, REFRESH_COOKIE_NAME);
+
+  if (!refreshToken) {
+    const err = new Error('Refresh token is required');
+    err.statusCode = 401;
+    return next(err);
+  }
 
   let decoded;
   try {
@@ -147,10 +195,12 @@ const refresh = async (req, res, next) => {
   user.refreshTokenHash = hashToken(newRefreshToken);
   await user.save({ validateBeforeSave: false });
 
+  setRefreshCookie(req, res, newRefreshToken);
   res.json({ success: true, accessToken: newAccessToken, refreshToken: newRefreshToken });
 };
 
 const logout = async (req, res) => {
+  clearRefreshCookie(req, res);
   if (req.user) {
     await User.findByIdAndUpdate(req.user._id, { refreshTokenHash: null });
     await recordSecurityEvent({

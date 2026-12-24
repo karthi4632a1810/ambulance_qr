@@ -6,6 +6,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Sidebar from './components/Sidebar';
 import MobileBottomNav, { MOBILE_BREAKPOINT } from './components/MobileBottomNav';
 import Spinner from './components/Spinner';
+import Icon from './components/Icon';
 
 // Route-level code splitting
 const Login = lazy(() => import('./pages/Login'));
@@ -69,7 +70,7 @@ function AuthedLayout() {
   }
 
   /* Desktop: sidebar always expanded (no shrink). Mobile: overlay only. */
-  const sideW = isMobile ? 0 : 240;
+  const sideW = isMobile ? 0 : 248;
 
   return (
     <div className="app-layout" style={{ display: 'flex', minHeight: '100vh', background: 'var(--slate-50)' }}>
@@ -101,10 +102,12 @@ function AuthedLayout() {
                 className="sidebar-toggle-mobile"
                 aria-label="Open menu"
               >
-                <span className="sidebar-toggle-mobile-icon" aria-hidden>≡</span>
+                <Icon name="menu" size={19} aria-hidden />
               </button>
             )}
-            <div className="app-header-logo" aria-hidden>🚑</div>
+            <div className="app-header-logo" aria-hidden>
+              <Icon name="ambulance" size={21} strokeWidth={1.9} />
+            </div>
             <div className="app-brand">
               <span className="app-brand-title">Ambulance QR Audit</span>
               {!isMobile && <span className="app-brand-subtitle">Medical Operations</span>}
@@ -113,7 +116,9 @@ function AuthedLayout() {
 
           <div className="app-header-right">
             {user?.station && !isMobile && (
-              <span className="app-header-station">📍 {user.station}</span>
+              <span className="app-header-station">
+                <Icon name="pin" size={13} aria-hidden /> {user.station}
+              </span>
             )}
             {!isMobile && (
               <span className="app-header-role">{user?.role?.replace('_', ' ') ?? ''}</span>

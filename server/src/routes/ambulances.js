@@ -15,6 +15,7 @@ const {
   ambulanceSchema,
   updateAmbulanceSchema,
   listAmbulancesQuerySchema,
+  rotateQrSchema,
 } = require('../schemas/ambulanceSchemas');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -28,6 +29,6 @@ router.post('/', authorize('ADMIN'), validate(ambulanceSchema), asyncHandler(cre
 router.put('/:id', authorize('ADMIN'), validate(updateAmbulanceSchema), asyncHandler(updateAmbulance));
 router.delete('/:id', authorize('ADMIN'), asyncHandler(deleteAmbulance));
 router.get('/:id/qr', authorize('ADMIN'), asyncHandler(getQr));
-router.post('/:id/rotate-qr', authorize('ADMIN'), asyncHandler(rotateQr));
+router.post('/:id/rotate-qr', authorize('ADMIN'), validate(rotateQrSchema), asyncHandler(rotateQr));
 
 module.exports = router;

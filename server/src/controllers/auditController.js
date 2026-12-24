@@ -6,60 +6,42 @@ const logger = require('../utils/logger');
 const { parseDateParam, escapeRegex } = require('../utils/dateUtils');
 const { redactAuditForRole } = require('../utils/privacy');
 const { recordSecurityEvent } = require('../utils/securityLog');
-
-/**
- * Calculate compliance based on YESNO questions.
- * Returns { complianceScore, nonComplianceCount, nonCompliantKeys }.
- */
-const calcCompliance = (questions, responses) => {
-  const yesnoKeys = questions
-    .filter((q) => q.type === 'YESNO')
-    .map((q) => q.key);
-
-  if (yesnoKeys.length === 0) return { complianceScore: 100, nonComplianceCount: 0, nonCompliantKeys: [] };
-
-  const responseMap = Object.fromEntries(responses.map((r) => [r.key, r]));
-  const nonCompliantKeys = yesnoKeys.filter((k) => responseMap[k]?.value === 'NO');
-  const complianceScore = Math.round(
-    ((yesnoKeys.length - nonCompliantKeys.length) / yesnoKeys.length) * 100
-  );
-
-  return { complianceScore, nonComplianceCount: nonCompliantKeys.length, nonCompliantKeys };
-};
-
-/** Validate a single response value matches the template question definition. */
-const validateResponseForQuestion = (q, resp) => {
-  if (q.type === 'PHOTO') {
-    const hasPhoto = Boolean(resp?.evidenceUrl || resp?.value);
-    if (q.required && !hasPhoto) {
-      return `Photo required for question: "${q.label}"`;
-    }
-    return null;
-  }
-
-  const val = resp?.value;
-  const isEmpty = resp === undefined || val === undefined || val === null || val === '';
-  if (isEmpty) {
-    return q.required ? `Response required for question: "${q.label}"` : null;
-  }
-
-  if (q.type === 'YESNO' && val !== 'YES' && val !== 'NO') {
-    return `Answer for "${q.label}" must be YES or NO`;
-  }
-  if (q.type === 'DROPDOWN' && !q.options.includes(String(val))) {
-    return `Invalid option selected for "${q.label}"`;
-  }
-  if (q.type === 'NUMBER' && (typeof val === 'boolean' || Number.isNaN(Number(val)))) {
-    return `Numeric value required for "${q.label}"`;
-  }
-  if (q.type === 'DATE' && Number.isNaN(Date.parse(String(val)))) {
-    return `Valid date required for "${q.label}"`;
-  }
-  return null;
-};
+const {
+  calcCompliance,
+  validateResponseForQuestion,
+} = require('../services/complianceService');
+const {
+  validateEvidenceOwnership,
+  attachEvidenceRecords,
+  releaseEvidenceRecords,
+} = require('../services/evidenceService');
 
 const submitAudit = async (req, res, next) => {
   const { ambulanceNumberPlate, templateId, tripMeta, responses, geo } = req.body;
+  const headerKey = req.headers['idempotency-key'];
+  const rawKey =
+    (typeof headerKey === 'string' && headerKey.trim()) ||
+    req.body.idempotencyKey ||
+    undefined;
+  const idempotencyKey =
+    rawKey && rawKey.length >= 8 && rawKey.length <= 128 ? rawKey : undefined;
+
+  // Idempotency replay check: return existing submitted audit instead of duplicating
+  if (idempotencyKey) {
+    const existing = await TripAudit.findOne({ idempotencyKey });
+    if (existing) {
+      if (String(existing.emtUserId) !== String(req.user._id)) {
+        const err = new Error('Idempotency key already used by another user');
+        err.statusCode = 409;
+        return next(err);
+      }
+      return res.status(200).json({
+        success: true,
+        audit: existing,
+        deduplicated: true,
+      });
+    }
+  }
 
   // Validate ambulance exists and is active
   const ambulance = await Ambulance.findOne({
@@ -87,10 +69,10 @@ const submitAudit = async (req, res, next) => {
   }
 
   // Reject duplicate or unknown response keys
-  const validKeys = new Set(template.questions.map((q) => q.key));
+  const qMap = new Map(template.questions.map((q) => [q.key, q]));
   const seenKeys = new Set();
   for (const r of responses) {
-    if (!validKeys.has(r.key)) {
+    if (!qMap.has(r.key)) {
       const err = new Error(`Unknown question key in responses: "${r.key}"`);
       err.statusCode = 400;
       return next(err);
@@ -105,7 +87,7 @@ const submitAudit = async (req, res, next) => {
 
   const responseMap = Object.fromEntries(responses.map((r) => [r.key, r]));
 
-  // Validate required & typed questions
+  // Validate required, typed, YES/NO/NA, and conditional evidence rules server-side
   for (const q of template.questions) {
     const msg = validateResponseForQuestion(q, responseMap[q.key]);
     if (msg) {
@@ -115,46 +97,139 @@ const submitAudit = async (req, res, next) => {
     }
   }
 
-  const { complianceScore, nonComplianceCount, nonCompliantKeys } = calcCompliance(
-    template.questions,
-    responses
-  );
-
-  const status = nonComplianceCount > 0 ? 'NEED_ACTION' : 'SUBMITTED';
-
-  const audit = await TripAudit.create({
-    ambulanceNumberPlate,
-    ambulanceType: ambulance.type,
-    templateId,
-    templateVersion: template.version,
-    emtUserId: req.user._id,
-    tripMeta: tripMeta || {},
-    responses,
-    complianceScore,
-    nonComplianceCount,
-    status,
-    submittedAt: new Date(),
-    geo: geo || null,
-  });
-
-  // Auto-create corrective action record with compensating rollback on failure
-  if (nonComplianceCount > 0) {
-    const qMap = Object.fromEntries(template.questions.map((q) => [q.key, q]));
-    const issues = nonCompliantKeys.map((key) => ({
-      key,
-      issueText: `Non-compliant: ${qMap[key]?.label || key}`,
-      status: 'OPEN',
-    }));
-    try {
-      await CorrectiveAction.create({ tripAuditId: audit._id, issues });
-    } catch (caErr) {
-      await TripAudit.findByIdAndDelete(audit._id).catch(() => {});
-      return next(caErr);
+  // Collect & verify ownership of every referenced local /uploads/* evidence file
+  const allEvidenceUrls = [];
+  const questionKeysByUrl = {};
+  for (const r of responses) {
+    const urls = [
+      ...(r.evidenceUrl ? [r.evidenceUrl] : []),
+      ...(Array.isArray(r.evidenceUrls) ? r.evidenceUrls : []),
+    ];
+    for (const u of urls) {
+      allEvidenceUrls.push(u);
+      questionKeysByUrl[u] = r.key;
     }
   }
 
+  const evidenceMap = await validateEvidenceOwnership({
+    urls: allEvidenceUrls,
+    uploaderId: req.user._id,
+    allowAnyUploader: false,
+  });
+
+  // Build immutable response snapshots preserving original question metadata & linked evidenceId
+  const snapshotResponses = responses.map((r) => {
+    const q = qMap.get(r.key);
+    const mergedUrls = [
+      ...new Set([
+        ...(r.evidenceUrl ? [r.evidenceUrl] : []),
+        ...(Array.isArray(r.evidenceUrls) ? r.evidenceUrls.filter(Boolean) : []),
+      ]),
+    ];
+    const primaryUrl = r.evidenceUrl || mergedUrls[0] || null;
+    const primaryDoc = primaryUrl ? evidenceMap.get(primaryUrl) : null;
+    return {
+      key: r.key,
+      questionLabel: q?.label || r.key,
+      questionType: q?.type || null,
+      category: q?.category || 'General',
+      value: r.value ?? null,
+      evidenceUrl: primaryUrl,
+      evidenceUrls: mergedUrls,
+      evidenceId: primaryDoc?._id || null,
+    };
+  });
+
+  const { complianceScore, nonComplianceCount, nonCompliantKeys } = calcCompliance(
+    template.questions,
+    snapshotResponses
+  );
+
+  const status = nonComplianceCount > 0 ? 'NEED_ACTION' : 'SUBMITTED';
+  const now = new Date();
+  const evidenceDocs = [...evidenceMap.values()];
+
+  let audit;
+  try {
+    audit = await TripAudit.create({
+      ambulanceId: ambulance._id,
+      ambulanceNumberPlate,
+      ambulanceType: ambulance.type,
+      templateId,
+      templateName: template.name,
+      templateVersion: template.version,
+      emtUserId: req.user._id,
+      submittedBy: req.user._id,
+      idempotencyKey,
+      tripMeta: tripMeta || {},
+      responses: snapshotResponses,
+      complianceScore,
+      nonComplianceCount,
+      status,
+      submittedAt: now,
+      geo: geo || null,
+    });
+  } catch (createErr) {
+    // Handle concurrent duplicate submit racing on unique idempotencyKey
+    if (createErr?.code === 11000 && idempotencyKey) {
+      const existing = await TripAudit.findOne({ idempotencyKey });
+      if (existing && String(existing.emtUserId) === String(req.user._id)) {
+        return res.status(200).json({ success: true, audit: existing, deduplicated: true });
+      }
+    }
+    return next(createErr);
+  }
+
+  try {
+    // Link evidence metadata records to this audit
+    if (evidenceDocs.length > 0) {
+      await attachEvidenceRecords({
+        evidenceDocs,
+        attachedToType: 'TripAudit',
+        attachedToId: audit._id,
+        questionKeysByUrl,
+      });
+    }
+
+    // Auto-create corrective action record for non-compliant responses with history
+    if (nonComplianceCount > 0) {
+      const issues = nonCompliantKeys.map((key) => {
+        const q = qMap.get(key);
+        return {
+          key,
+          issueText: `Non-compliant: ${q?.label || key}`,
+          priority: q?.requiresEvidenceIfNo ? 'HIGH' : 'MEDIUM',
+          status: 'OPEN',
+          history: [
+            {
+              status: 'OPEN',
+              action: 'Issue created automatically from failed checklist item',
+              actorId: req.user._id,
+              actorName: req.user.name || '',
+              at: now,
+            },
+          ],
+        };
+      });
+      await CorrectiveAction.create({
+        tripAuditId: audit._id,
+        ambulanceId: ambulance._id,
+        ambulanceNumberPlate,
+        issues,
+      });
+    }
+  } catch (postErr) {
+    // Safe compensating rollback so no partial audit or dangling attached evidence remains
+    await releaseEvidenceRecords(evidenceDocs);
+    await CorrectiveAction.deleteOne({ tripAuditId: audit._id }).catch(() => {});
+    await TripAudit.findByIdAndDelete(audit._id)
+      .setOptions({ allowRollbackDelete: true })
+      .catch(() => {});
+    return next(postErr);
+  }
+
   logger.info(
-    { auditId: audit._id, ambulanceNumberPlate, complianceScore, status },
+    { requestId: req.id, auditId: audit._id, ambulanceNumberPlate, complianceScore, status },
     'Audit submitted'
   );
   await recordSecurityEvent({
@@ -162,7 +237,13 @@ const submitAudit = async (req, res, next) => {
     req,
     targetType: 'TripAudit',
     targetId: audit._id,
-    meta: { ambulanceNumberPlate, status, complianceScore, nonComplianceCount },
+    meta: {
+      ambulanceNumberPlate,
+      status,
+      complianceScore,
+      nonComplianceCount,
+      evidenceCount: evidenceDocs.length,
+    },
   });
 
   res.status(201).json({ success: true, audit });
@@ -210,16 +291,17 @@ const listAudits = async (req, res, next) => {
   const limit = Math.min(parseInt(req.query.limit, 10) || 20, 100);
   const skip = (page - 1) * limit;
 
-  const [rawAudits, total] = await Promise.all([
+  // Data minimization: omit patientId and full responses from list view
+  const [audits, total] = await Promise.all([
     TripAudit.find(filter)
+      .select('-tripMeta.patientId -responses')
       .populate('emtUserId', 'name email')
       .sort('-submittedAt')
       .skip(skip)
-      .limit(limit),
+      .limit(limit)
+      .lean(),
     TripAudit.countDocuments(filter),
   ]);
-
-  const audits = rawAudits.map((a) => redactAuditForRole(a, req.user.role));
 
   res.json({ success: true, total, page, limit, audits });
 };
@@ -227,6 +309,7 @@ const listAudits = async (req, res, next) => {
 const getAudit = async (req, res, next) => {
   const auditDoc = await TripAudit.findById(req.params.id)
     .populate('emtUserId', 'name email')
+    .populate('submittedBy', 'name email')
     .populate('templateId', 'name version questions');
 
   if (!auditDoc) {
@@ -247,6 +330,8 @@ const getAudit = async (req, res, next) => {
 
   const action = await CorrectiveAction.findOne({ tripAuditId: auditDoc._id })
     .populate('closedBy', 'name')
+    .populate('issues.assignedTo', 'name email role')
+    .populate('issues.verifiedBy', 'name')
     .populate('issues.closedBy', 'name');
 
   const audit = redactAuditForRole(auditDoc, req.user.role);

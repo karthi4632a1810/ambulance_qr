@@ -1,12 +1,20 @@
 const ExcelJS = require('exceljs');
 const puppeteer = require('puppeteer');
 const TripAudit = require('../models/TripAudit');
+const CorrectiveAction = require('../models/CorrectiveAction');
 const logger = require('../utils/logger');
 const { parseDateParam } = require('../utils/dateUtils');
 const { recordSecurityEvent } = require('../utils/securityLog');
+const {
+  buildCqiAnalytics,
+  formatReportDate,
+  DEFAULT_REPORT_TIMEZONE,
+} = require('../services/complianceService');
 
 const VALID_STATUSES = ['SUBMITTED', 'NEED_ACTION', 'CLOSED'];
+const VALID_TYPES = ['BLS', 'ALS', 'TRANSPORT'];
 const MAX_PDF_CONCURRENCY = 2;
+const PDF_MAX_ROWS = 200;
 let activePdfRenders = 0;
 
 /** Escape untrusted text before interpolating into HTML rendered by Puppeteer. */
@@ -35,6 +43,14 @@ const buildFilter = (query = {}) => {
     }
     filter.ambulanceNumberPlate = query.numberPlate.trim().toUpperCase();
   }
+  if (query.ambulanceType !== undefined && query.ambulanceType !== '') {
+    if (typeof query.ambulanceType !== 'string' || !VALID_TYPES.includes(query.ambulanceType)) {
+      const err = new Error('Invalid ambulanceType filter');
+      err.statusCode = 400;
+      throw err;
+    }
+    filter.ambulanceType = query.ambulanceType;
+  }
   if (query.status !== undefined && query.status !== '') {
     if (typeof query.status !== 'string' || !VALID_STATUSES.includes(query.status)) {
       const err = new Error('Invalid status filter');
@@ -43,10 +59,20 @@ const buildFilter = (query = {}) => {
     }
     filter.status = query.status;
   }
+  if (query.category !== undefined && query.category !== '') {
+    if (typeof query.category !== 'string') {
+      const err = new Error('Invalid category filter');
+      err.statusCode = 400;
+      throw err;
+    }
+    filter['responses.category'] = query.category.trim();
+  }
   if (query.from || query.to) {
     filter.submittedAt = {};
+    let fromDate = null;
+    let toDate = null;
     if (query.from) {
-      const fromDate = parseDateParam(query.from, false);
+      fromDate = parseDateParam(query.from, false);
       if (!fromDate) {
         const err = new Error('Invalid from date');
         err.statusCode = 400;
@@ -55,7 +81,7 @@ const buildFilter = (query = {}) => {
       filter.submittedAt.$gte = fromDate;
     }
     if (query.to) {
-      const toDate = parseDateParam(query.to, true);
+      toDate = parseDateParam(query.to, true);
       if (!toDate) {
         const err = new Error('Invalid to date');
         err.statusCode = 400;
@@ -63,72 +89,143 @@ const buildFilter = (query = {}) => {
       }
       filter.submittedAt.$lte = toDate;
     }
+    if (fromDate && toDate && fromDate > toDate) {
+      const err = new Error('From date cannot be after To date');
+      err.statusCode = 400;
+      throw err;
+    }
   }
   return filter;
 };
 
+const getActionStatusSummary = async (auditIds) => {
+  if (!auditIds || auditIds.length === 0) {
+    return { open: 0, inProgress: 0, pendingVerification: 0, closed: 0, overdue: 0 };
+  }
+  const now = new Date();
+  const rows = await CorrectiveAction.aggregate([
+    { $match: { tripAuditId: { $in: auditIds } } },
+    { $unwind: '$issues' },
+    {
+      $group: {
+        _id: null,
+        open: { $sum: { $cond: [{ $eq: ['$issues.status', 'OPEN'] }, 1, 0] } },
+        inProgress: { $sum: { $cond: [{ $eq: ['$issues.status', 'IN_PROGRESS'] }, 1, 0] } },
+        pendingVerification: {
+          $sum: { $cond: [{ $eq: ['$issues.status', 'PENDING_VERIFICATION'] }, 1, 0] },
+        },
+        closed: { $sum: { $cond: [{ $eq: ['$issues.status', 'CLOSED'] }, 1, 0] } },
+        overdue: {
+          $sum: {
+            $cond: [
+              {
+                $and: [
+                  { $ne: ['$issues.status', 'CLOSED'] },
+                  { $ne: ['$issues.dueDate', null] },
+                  { $lt: ['$issues.dueDate', now] },
+                ],
+              },
+              1,
+              0,
+            ],
+          },
+        },
+      },
+    },
+  ]);
+  const r = rows[0];
+  return r
+    ? {
+        open: r.open,
+        inProgress: r.inProgress,
+        pendingVerification: r.pendingVerification,
+        closed: r.closed,
+        overdue: r.overdue,
+      }
+    : { open: 0, inProgress: 0, pendingVerification: 0, closed: 0, overdue: 0 };
+};
+
 const buildCqiData = async (filter) => {
-  // Project only required CQI fields — omits patientId and raw checklist responses
+  // Project strictly required CQI fields — omits patientId and raw evidence URLs
   const audits = await TripAudit.find(filter)
-    .select('ambulanceNumberPlate ambulanceType emtUserId complianceScore nonComplianceCount status submittedAt tripMeta.tripType')
+    .select(
+      'ambulanceNumberPlate ambulanceType emtUserId complianceScore nonComplianceCount status submittedAt tripMeta.tripType responses.key responses.questionLabel responses.category responses.value'
+    )
     .populate('emtUserId', 'name')
     .sort('-submittedAt')
     .lean();
 
-  // Per-ambulance summary
-  const summaryMap = {};
-  for (const a of audits) {
-    const key = a.ambulanceNumberPlate;
-    if (!summaryMap[key]) {
-      summaryMap[key] = {
-        numberPlate: key,
-        type: a.ambulanceType,
-        totalAudits: 0,
-        totalScore: 0,
-        needAction: 0,
-        closed: 0,
-      };
-    }
-    const s = summaryMap[key];
-    s.totalAudits++;
-    s.totalScore += a.complianceScore;
-    if (a.status === 'NEED_ACTION') s.needAction++;
-    if (a.status === 'CLOSED') s.closed++;
-  }
+  const { summary, categoryBreakdown, repeatedIssues } = buildCqiAnalytics(audits);
+  const actionSummary = await getActionStatusSummary(audits.map((a) => a._id));
 
-  const summary = Object.values(summaryMap).map((s) => ({
-    ...s,
-    avgScore: s.totalAudits > 0 ? Math.round(s.totalScore / s.totalAudits) : 0,
-  }));
+  // Strip raw responses before sending to client or export loops
+  const cleanAudits = audits.map(({ responses, ...rest }) => rest);
 
-  return { audits, summary };
+  return {
+    audits: cleanAudits,
+    summary,
+    categoryBreakdown,
+    repeatedIssues,
+    actionSummary,
+  };
 };
 
 const getCqiReport = async (req, res) => {
   const filter = buildFilter(req.query);
-  const { audits, summary } = await buildCqiData(filter);
-  res.json({ success: true, summary, audits });
+  const { audits, summary, categoryBreakdown, repeatedIssues, actionSummary } =
+    await buildCqiData(filter);
+
+  const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
+  const skip = (page - 1) * limit;
+  const totalAudits = audits.length;
+  const avgScore =
+    totalAudits > 0
+      ? Math.round(audits.reduce((s, a) => s + (a.complianceScore || 0), 0) / totalAudits)
+      : 0;
+
+  res.json({
+    success: true,
+    timezone: DEFAULT_REPORT_TIMEZONE,
+    stats: {
+      totalAudits,
+      avgScore,
+      submitted: audits.filter((a) => a.status === 'SUBMITTED').length,
+      needAction: audits.filter((a) => a.status === 'NEED_ACTION').length,
+      closed: audits.filter((a) => a.status === 'CLOSED').length,
+      failedItems: audits.reduce((s, a) => s + (a.nonComplianceCount || 0), 0),
+    },
+    summary,
+    categoryBreakdown,
+    repeatedIssues,
+    actionSummary,
+    total: totalAudits,
+    page,
+    limit,
+    audits: audits.slice(skip, skip + limit),
+  });
 };
 
 const getCqiExcel = async (req, res) => {
   const filter = buildFilter(req.query);
-  const { audits, summary } = await buildCqiData(filter);
+  const { audits, summary, categoryBreakdown, repeatedIssues } =
+    await buildCqiData(filter);
 
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Ambulance QR System';
   wb.created = new Date();
 
-  // ── Sheet 1: Summary ──────────────────────────────────────────────────────
-  const s1 = wb.addWorksheet('Summary');
+  // ── Sheet 1: Fleet Summary ────────────────────────────────────────────────
+  const s1 = wb.addWorksheet('Fleet Summary');
   s1.columns = [
     { header: 'Number Plate', key: 'numberPlate', width: 16 },
     { header: 'Type', key: 'type', width: 12 },
     { header: 'Total Audits', key: 'totalAudits', width: 14 },
     { header: 'Avg Compliance %', key: 'avgScore', width: 18 },
+    { header: 'Submitted', key: 'submitted', width: 12 },
     { header: 'Need Action', key: 'needAction', width: 14 },
     { header: 'Closed', key: 'closed', width: 12 },
   ];
-  s1.getRow(1).font = { bold: true };
   s1.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9232D' } };
   s1.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
   summary.forEach((row) =>
@@ -139,10 +236,34 @@ const getCqiExcel = async (req, res) => {
     })
   );
 
-  // ── Sheet 2: All Audits ───────────────────────────────────────────────────
+  // ── Sheet 2: Category & Repeated Issues ───────────────────────────────────
+  const sCat = wb.addWorksheet('Categories & Issues');
+  sCat.columns = [
+    { header: 'Category', key: 'category', width: 22 },
+    { header: 'Total Checks', key: 'total', width: 14 },
+    { header: 'Compliant', key: 'compliant', width: 12 },
+    { header: 'Failed', key: 'nonCompliant', width: 12 },
+    { header: 'Compliance %', key: 'complianceScore', width: 14 },
+  ];
+  sCat.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0369A1' } };
+  sCat.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  categoryBreakdown.forEach((c) =>
+    sCat.addRow({ ...c, category: sanitizeExcelCell(c.category) })
+  );
+  sCat.addRow({});
+  sCat.addRow({ category: 'Top Repeated Failed Items', total: 'Count', compliant: 'Category' }).font = { bold: true };
+  repeatedIssues.forEach((i) =>
+    sCat.addRow({
+      category: sanitizeExcelCell(i.label),
+      total: i.count,
+      compliant: sanitizeExcelCell(i.category),
+    })
+  );
+
+  // ── Sheet 3: All Audits ───────────────────────────────────────────────────
   const s2 = wb.addWorksheet('All Audits');
   s2.columns = [
-    { header: 'Date', key: 'date', width: 20 },
+    { header: `Date (${DEFAULT_REPORT_TIMEZONE})`, key: 'date', width: 22 },
     { header: 'Number Plate', key: 'plate', width: 16 },
     { header: 'Type', key: 'type', width: 12 },
     { header: 'EMT', key: 'emt', width: 20 },
@@ -151,12 +272,11 @@ const getCqiExcel = async (req, res) => {
     { header: 'Status', key: 'status', width: 14 },
     { header: 'Trip Type', key: 'tripType', width: 14 },
   ];
-  s2.getRow(1).font = { bold: true };
   s2.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF222222' } };
   s2.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
   audits.forEach((a) => {
     const row = s2.addRow({
-      date: a.submittedAt ? new Date(a.submittedAt).toLocaleString() : '',
+      date: formatReportDate(a.submittedAt),
       plate: sanitizeExcelCell(a.ambulanceNumberPlate),
       type: sanitizeExcelCell(a.ambulanceType),
       emt: sanitizeExcelCell(a.emtUserId?.name || '—'),
@@ -186,9 +306,7 @@ const getCqiExcel = async (req, res) => {
   res.end();
 };
 
-const PDF_MAX_ROWS = 200;
-
-const buildReportHtml = (summary, audits, query) => {
+const buildReportHtml = (summary, audits, query, categoryBreakdown = [], repeatedIssues = []) => {
   const truncated = audits.length > PDF_MAX_ROWS;
   const visibleAudits = audits.slice(0, PDF_MAX_ROWS);
 
@@ -201,37 +319,66 @@ const buildReportHtml = (summary, audits, query) => {
 <style>
   body { font-family: Arial, sans-serif; margin: 32px; color: #1a1a1a; font-size: 13px; }
   h1 { color: #c0392b; border-bottom: 3px solid #c0392b; padding-bottom: 8px; }
-  h2 { color: #333; margin-top: 28px; font-size: 15px; }
-  .meta { color: #555; margin-bottom: 24px; }
+  h2 { color: #333; margin-top: 24px; font-size: 15px; }
+  .meta { color: #555; margin-bottom: 20px; }
   .notice { color: #856404; background: #fff3cd; padding: 8px 12px; border-radius: 4px; font-size: 12px; margin-bottom: 16px; }
-  table { width: 100%; border-collapse: collapse; margin-bottom: 32px; }
-  th { background: #c0392b; color: #fff; padding: 8px 10px; text-align: left; font-size: 12px; }
-  td { padding: 7px 10px; border-bottom: 1px solid #e0e0e0; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
+  th { background: #c0392b; color: #fff; padding: 7px 10px; text-align: left; font-size: 12px; }
+  td { padding: 6px 10px; border-bottom: 1px solid #e0e0e0; font-size: 12px; }
   tr:nth-child(even) td { background: #f9f9f9; }
   .badge-need { background: #ffc107; color: #333; padding: 2px 6px; border-radius: 4px; font-size: 11px; }
   .badge-closed { background: #28a745; color: #fff; padding: 2px 6px; border-radius: 4px; font-size: 11px; }
   .badge-submitted { background: #17a2b8; color: #fff; padding: 2px 6px; border-radius: 4px; font-size: 11px; }
-  footer { margin-top: 40px; font-size: 11px; color: #888; text-align: center; }
+  footer { margin-top: 32px; font-size: 11px; color: #888; text-align: center; }
 </style>
 </head>
 <body>
 <h1>Ambulance CQI Report — Audit System</h1>
-<p class="meta">Generated: ${escapeHtml(new Date().toLocaleString())}${query.from ? ` | From: ${escapeHtml(query.from)}` : ''}${query.to ? ` | To: ${escapeHtml(query.to)}` : ''}${query.numberPlate ? ` | Plate: ${escapeHtml(query.numberPlate)}` : ''}</p>
+<p class="meta">Generated: ${escapeHtml(formatReportDate(new Date()))} (${escapeHtml(DEFAULT_REPORT_TIMEZONE)})${query.from ? ` | From: ${escapeHtml(query.from)}` : ''}${query.to ? ` | To: ${escapeHtml(query.to)}` : ''}${query.numberPlate ? ` | Plate: ${escapeHtml(query.numberPlate)}` : ''}</p>
 
 <h2>Fleet Summary</h2>
 <table>
-  <thead><tr><th>Number Plate</th><th>Type</th><th>Audits</th><th>Avg Compliance %</th><th>Need Action</th><th>Closed</th></tr></thead>
+  <thead><tr><th>Number Plate</th><th>Type</th><th>Audits</th><th>Avg Compliance %</th><th>Submitted</th><th>Need Action</th><th>Closed</th></tr></thead>
   <tbody>
     ${summary.map((s) => `<tr>
       <td><strong>${escapeHtml(s.numberPlate)}</strong></td>
       <td>${escapeHtml(s.type)}</td>
       <td>${escapeHtml(s.totalAudits)}</td>
       <td>${escapeHtml(s.avgScore)}%</td>
+      <td>${escapeHtml(s.submitted || 0)}</td>
       <td>${escapeHtml(s.needAction)}</td>
       <td>${escapeHtml(s.closed)}</td>
     </tr>`).join('')}
   </tbody>
 </table>
+
+${categoryBreakdown.length > 0 ? `
+<h2>Category Compliance</h2>
+<table>
+  <thead><tr><th>Category</th><th>Checks</th><th>Compliant</th><th>Failed</th><th>Compliance %</th></tr></thead>
+  <tbody>
+    ${categoryBreakdown.map((c) => `<tr>
+      <td>${escapeHtml(c.category)}</td>
+      <td>${escapeHtml(c.total)}</td>
+      <td>${escapeHtml(c.compliant)}</td>
+      <td>${escapeHtml(c.nonCompliant)}</td>
+      <td>${escapeHtml(c.complianceScore)}%</td>
+    </tr>`).join('')}
+  </tbody>
+</table>` : ''}
+
+${repeatedIssues.length > 0 ? `
+<h2>Top Repeated Failed Items</h2>
+<table>
+  <thead><tr><th>Checklist Item</th><th>Category</th><th>Failures</th></tr></thead>
+  <tbody>
+    ${repeatedIssues.map((i) => `<tr>
+      <td>${escapeHtml(i.label)}</td>
+      <td>${escapeHtml(i.category)}</td>
+      <td>${escapeHtml(i.count)}</td>
+    </tr>`).join('')}
+  </tbody>
+</table>` : ''}
 
 <h2>Audit Detail (${escapeHtml(audits.length)} records)</h2>
 ${truncated ? `<p class="notice">Showing the most recent ${PDF_MAX_ROWS} of ${escapeHtml(audits.length)} records. Download Excel for the full dataset.</p>` : ''}
@@ -239,7 +386,7 @@ ${truncated ? `<p class="notice">Showing the most recent ${PDF_MAX_ROWS} of ${es
   <thead><tr><th>Date</th><th>Plate</th><th>EMT</th><th>Compliance</th><th>NC</th><th>Status</th></tr></thead>
   <tbody>
     ${visibleAudits.map((a) => `<tr>
-      <td>${a.submittedAt ? escapeHtml(new Date(a.submittedAt).toLocaleString()) : '—'}</td>
+      <td>${a.submittedAt ? escapeHtml(formatReportDate(a.submittedAt)) : '—'}</td>
       <td>${escapeHtml(a.ambulanceNumberPlate)}</td>
       <td>${escapeHtml(a.emtUserId?.name || '—')}</td>
       <td>${escapeHtml(a.complianceScore)}%</td>
@@ -249,7 +396,7 @@ ${truncated ? `<p class="notice">Showing the most recent ${PDF_MAX_ROWS} of ${es
   </tbody>
 </table>
 
-<footer>Ambulance QR Audit System — Confidential</footer>
+<footer>Ambulance QR Audit System — MAPIMS / Adhiparasakthi Hospitals — Confidential</footer>
 </body>
 </html>`;
 };
@@ -265,8 +412,9 @@ const getCqiPdf = async (req, res, next) => {
   let browser;
   try {
     const filter = buildFilter(req.query);
-    const { audits, summary } = await buildCqiData(filter);
-    const html = buildReportHtml(summary, audits, req.query);
+    const { audits, summary, categoryBreakdown, repeatedIssues } =
+      await buildCqiData(filter);
+    const html = buildReportHtml(summary, audits, req.query, categoryBreakdown, repeatedIssues);
 
     browser = await puppeteer.launch({
       headless: true,
@@ -300,7 +448,7 @@ const getCqiPdf = async (req, res, next) => {
     });
     res.send(pdf);
   } catch (error) {
-    logger.error({ err: error }, 'PDF generation failed');
+    logger.error({ requestId: req.id, err: error }, 'PDF generation failed');
     next(error);
   } finally {
     activePdfRenders = Math.max(0, activePdfRenders - 1);
@@ -312,4 +460,12 @@ const getCqiPdf = async (req, res, next) => {
   }
 };
 
-module.exports = { getCqiReport, getCqiExcel, getCqiPdf, escapeHtml, sanitizeExcelCell, buildFilter, buildReportHtml };
+module.exports = {
+  getCqiReport,
+  getCqiExcel,
+  getCqiPdf,
+  escapeHtml,
+  sanitizeExcelCell,
+  buildFilter,
+  buildReportHtml,
+};

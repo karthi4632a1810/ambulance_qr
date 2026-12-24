@@ -1,3 +1,4 @@
+const fs = require('fs');
 const express = require('express');
 const mongoose = require('mongoose');
 const helmet = require('helmet');
@@ -6,12 +7,17 @@ const rateLimit = require('express-rate-limit');
 
 const apiRoutes = require('./routes/index');
 const errorHandler = require('./middleware/errorHandler');
+const requestId = require('./middleware/requestId');
+const { UPLOADS_DIR } = require('./middleware/upload');
 const logger = require('./utils/logger');
 
 const app = express();
 
 // Behind nginx (Docker) — trust one proxy hop so rate limit sees the real client IP
 app.set('trust proxy', 1);
+
+// ── Correlation ID & structured request logs ────────────────────────────────
+app.use(requestId);
 
 // ── Security headers ────────────────────────────────────────────────────────
 app.use(helmet());
@@ -57,7 +63,7 @@ app.use('/api', apiLimiter);
 app.use(express.json({ limit: '10kb' }));
 app.use(express.urlencoded({ extended: true, limit: '10kb' }));
 
-// ── Health check ──────────────────────────────────────────────────────────────
+// ── Health & readiness checks ───────────────────────────────────────────────
 app.get('/health', (_req, res) => {
   const dbReady = mongoose.connection.readyState === 1;
   res.status(dbReady ? 200 : 503).json({
@@ -65,6 +71,32 @@ app.get('/health', (_req, res) => {
     status: dbReady ? 'ok' : 'degraded',
     db: dbReady ? 'connected' : 'disconnected',
     uptime: Math.floor(process.uptime()),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/ready', async (_req, res) => {
+  let dbOk = false;
+  let uploadsOk = false;
+  try {
+    if (mongoose.connection.readyState === 1 && mongoose.connection.db) {
+      await mongoose.connection.db.admin().ping();
+      dbOk = true;
+    }
+  } catch {
+    dbOk = false;
+  }
+  try {
+    fs.accessSync(UPLOADS_DIR, fs.constants.R_OK | fs.constants.W_OK);
+    uploadsOk = true;
+  } catch {
+    uploadsOk = false;
+  }
+  const ready = dbOk && uploadsOk;
+  res.status(ready ? 200 : 503).json({
+    success: ready,
+    status: ready ? 'ready' : 'not_ready',
+    checks: { db: dbOk, uploads: uploadsOk },
     timestamp: new Date().toISOString(),
   });
 });

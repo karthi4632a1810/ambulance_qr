@@ -24,6 +24,7 @@ const TripAudit = require('./models/TripAudit');
 const CorrectiveAction = require('./models/CorrectiveAction');
 const { buildQrUrl } = require('./controllers/ambulanceController');
 const { encryptQrToken } = require('./utils/tokenUtils');
+const { calcCompliance } = require('./services/complianceService');
 
 const MONGO_URI = process.env.MONGO_URI;
 const FRESH = process.argv.includes('--fresh');
@@ -121,15 +122,6 @@ const buildResponses = (questions, forcePass = false) => {
     if (q.type === 'PHOTO')  return { key: q.key, value: null, evidenceUrl: null };
     return { key: q.key, value: null, evidenceUrl: null };
   });
-};
-
-const calcCompliance = (questions, responses) => {
-  const yesnoKeys = questions.filter((q) => q.type === 'YESNO').map((q) => q.key);
-  if (!yesnoKeys.length) return { complianceScore: 100, nonComplianceCount: 0, nonCompliantKeys: [] };
-  const rMap = Object.fromEntries(responses.map((r) => [r.key, r]));
-  const nonCompliantKeys = yesnoKeys.filter((k) => rMap[k]?.value === 'NO');
-  const complianceScore = Math.round(((yesnoKeys.length - nonCompliantKeys.length) / yesnoKeys.length) * 100);
-  return { complianceScore, nonComplianceCount: nonCompliantKeys.length, nonCompliantKeys };
 };
 
 /* ── Main ─────────────────────────────────────────────────────────────────── */

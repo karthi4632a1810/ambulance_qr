@@ -19,4 +19,13 @@ const listAmbulancesQuerySchema = z.object({
   type: z.enum(TYPES).optional(),
 });
 
-module.exports = { ambulanceSchema, updateAmbulanceSchema, listAmbulancesQuerySchema };
+const rotateQrSchema = z.object({
+  reason: z.string().trim().max(240).optional().default(''),
+});
+
+module.exports = {
+  ambulanceSchema,
+  updateAmbulanceSchema,
+  listAmbulancesQuerySchema,
+  rotateQrSchema,
+};
