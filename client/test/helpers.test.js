@@ -5,6 +5,7 @@ import {
   getSafeReturnTo,
   isSafeAuditPath,
   getAuditPathFromScanned,
+  canAccessReturnTo,
 } from '../src/utils/qrPath.js';
 import { extractErrorMessage } from '../src/utils/errorMessage.js';
 
@@ -32,6 +33,23 @@ describe('QR scanning & safe redirect helpers', () => {
     assert.equal(getSafeReturnTo('/\\evil.com'), null);
     assert.equal(getSafeReturnTo('/audit/x\nfoo'), null);
     assert.equal(getSafeReturnTo('/scan'), '/scan');
+  });
+
+  it('allows logged-in users to skip /login when authorized for returnTo', () => {
+    const fill = '/audit/TN-19-BZ-1980/fill?t=abc123';
+    assert.equal(canAccessReturnTo(fill, 'EMT'), true);
+    assert.equal(canAccessReturnTo(fill, 'ADMIN'), false);
+    assert.equal(canAccessReturnTo(fill, 'SUPERVISOR'), false);
+    assert.equal(canAccessReturnTo(fill, 'ASSESSOR_VIEW'), false);
+    assert.equal(canAccessReturnTo('/audit/TN-19-BZ-1980', 'ADMIN'), true);
+    assert.equal(canAccessReturnTo('/scan', 'EMT'), true);
+    assert.equal(canAccessReturnTo('/scan', 'ADMIN'), false);
+    assert.equal(canAccessReturnTo('/admin/users', 'ADMIN'), true);
+    assert.equal(canAccessReturnTo('/admin/users', 'EMT'), false);
+    assert.equal(canAccessReturnTo('/supervisor/actions', 'SUPERVISOR'), true);
+    assert.equal(canAccessReturnTo('/reports', 'ASSESSOR_VIEW'), true);
+    assert.equal(canAccessReturnTo('/login?returnTo=%2Fscan', 'EMT'), false);
+    assert.equal(canAccessReturnTo('//evil.com', 'EMT'), false);
   });
 });
 

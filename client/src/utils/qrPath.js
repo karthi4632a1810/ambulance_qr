@@ -62,3 +62,25 @@ export function getAuditPathFromScanned(decodedText) {
     return `/audit/${encodeURIComponent(raw.toUpperCase())}`;
   }
 }
+
+/**
+ * Determine whether an already-authenticated role can open a safe returnTo
+ * path without triggering a ProtectedRoute redirect loop back to /login.
+ */
+export function canAccessReturnTo(rawPath, role) {
+  const safe = getSafeReturnTo(rawPath);
+  if (!safe || !role) return false;
+  const pathname = safe.split(/[?#]/, 1)[0];
+
+  if (pathname === '/login') return false;
+  if (/^\/audit\/[^/]+\/fill\/?$/.test(pathname)) return role === 'EMT';
+  if (pathname === '/scan' || pathname.startsWith('/scan/')) return role === 'EMT';
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) return role === 'ADMIN';
+  if (pathname === '/supervisor' || pathname.startsWith('/supervisor/')) {
+    return role === 'SUPERVISOR' || role === 'ADMIN';
+  }
+  if (pathname === '/reports' || pathname.startsWith('/reports/')) {
+    return role === 'SUPERVISOR' || role === 'ADMIN' || role === 'ASSESSOR_VIEW';
+  }
+  return true;
+}

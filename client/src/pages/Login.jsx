@@ -5,7 +5,7 @@ import { useNavigate, useLocation, useSearchParams, Navigate } from 'react-route
 import { z } from 'zod';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { getSafeReturnTo } from '../utils/qrPath';
+import { getSafeReturnTo, canAccessReturnTo } from '../utils/qrPath';
 import { extractErrorMessage } from '../utils/errorMessage';
 import Icon from '../components/Icon';
 
@@ -44,13 +44,22 @@ export default function Login() {
 
   const returnTo = getSafeReturnTo(searchParams.get('returnTo'));
 
-  // If already logged in and not coming from a protected page with returnTo,
-  // send user to their role home instead of showing the login form again.
-  // For QR /audit/ flows (which always include returnTo), we always show login.
-  if (user && !returnTo) {
-    const redirectTo = ROLE_HOME[user.role] || '/audits';
-    return <Navigate to={redirectTo} replace />;
+  // If already logged in, send straight to the requested page when the user's
+  // role can access it (including scanned QR /audit/.../fill links for EMTs).
+  // For role mismatches (e.g. ADMIN scanning an EMT checklist), show login so
+  // they can switch accounts without creating a redirect loop.
+  if (user) {
+    if (!returnTo) {
+      const redirectTo = ROLE_HOME[user.role] || '/audits';
+      return <Navigate to={redirectTo} replace />;
+    }
+    if (canAccessReturnTo(returnTo, user.role)) {
+      return <Navigate to={returnTo} replace />;
+    }
   }
+
+  const roleMismatchBanner =
+    user && returnTo && !canAccessReturnTo(returnTo, user.role);
 
   const onSubmit = async (data) => {
     try {
@@ -102,6 +111,23 @@ export default function Login() {
                 Enter your credentials to continue
               </p>
             </div>
+
+            {roleMismatchBanner && (
+              <div
+                role="status"
+                style={{
+                  display: 'flex', alignItems: 'flex-start', gap: '.5rem',
+                  padding: '.65rem .8rem', marginBottom: '1rem', borderRadius: 10,
+                  background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e',
+                  fontSize: '.8rem', lineHeight: 1.4,
+                }}
+              >
+                <Icon name="alert" size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>
+                  You are signed in as <strong>{user.name}</strong> ({user.role.replace('_', ' ')}). Sign in with an authorized account (e.g., EMT for checklists) to continue.
+                </span>
+              </div>
+            )}
 
             {error && (
               <div className="login-error anim-fade-in" role="alert">

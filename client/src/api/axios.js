@@ -15,6 +15,13 @@ export const clearAuthStorage = () => {
   localStorage.removeItem('user');
 };
 
+const redirectToLoginPreservingPath = () => {
+  const cur = window.location.pathname + window.location.search;
+  window.location.href = cur.startsWith('/login')
+    ? '/login'
+    : `/login?returnTo=${encodeURIComponent(cur)}`;
+};
+
 const AUTH_SKIP_REFRESH_PATHS = ['/auth/login', '/auth/refresh', '/auth/register'];
 
 const isAuthEndpoint = (url = '') =>
@@ -56,7 +63,7 @@ api.interceptors.response.use(
       const refreshToken = localStorage.getItem('refreshToken');
       if (!refreshToken) {
         clearAuthStorage();
-        window.location.href = '/login';
+        redirectToLoginPreservingPath();
         return Promise.reject(error);
       }
 
@@ -89,7 +96,7 @@ api.interceptors.response.use(
       } catch (refreshError) {
         processQueue(refreshError, null);
         clearAuthStorage();
-        window.location.href = '/login';
+        redirectToLoginPreservingPath();
         return Promise.reject(refreshError);
       } finally {
         isRefreshing = false;
