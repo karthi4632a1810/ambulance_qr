@@ -14,6 +14,8 @@ All endpoints return JSON `{ success: boolean, ... }` and include an `X-Request-
 - `GET /me` — Current authenticated user (`protect`).
 - `GET /users` — List users (`ADMIN`).
 - `PATCH /users/:id/status` — `{ isActive: boolean }` (`ADMIN`). Blocks self-deactivation; deactivation revokes refresh session.
+- `PATCH /users/:id` — Update `{ name, email, role, station, isActive }` (`ADMIN`, strict schema — rejects `password`). Blocks self-demotion and self-deactivation; revokes refresh session on role change or deactivation.
+- `PATCH /users/:id/password` — Write-only password reset `{ newPassword }` (`ADMIN`, min 8 / max 128 chars). Existing password is never returned; revokes refresh session immediately and logs `USER_PASSWORD_RESET`.
 
 ## Dashboard & QR Resolution
 - `GET /api/dashboard/summary` — Aggregated weighted KPIs + corrective action status/overdue counts (`EMT` scoped to own audits).

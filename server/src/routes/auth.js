@@ -8,6 +8,8 @@ const {
   getMe,
   listUsers,
   toggleUserStatus,
+  updateUser,
+  resetUserPassword,
 } = require('../controllers/authController');
 const { protect, protectOptional } = require('../middleware/auth');
 const { authorize } = require('../middleware/roles');
@@ -17,6 +19,8 @@ const {
   loginSchema,
   refreshSchema,
   toggleUserStatusSchema,
+  updateUserSchema,
+  resetUserPasswordSchema,
 } = require('../schemas/authSchemas');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -44,6 +48,20 @@ router.patch(
   authorize('ADMIN'),
   validate(toggleUserStatusSchema),
   asyncHandler(toggleUserStatus)
+);
+router.patch(
+  '/users/:id',
+  protect,
+  authorize('ADMIN'),
+  validate(updateUserSchema),
+  asyncHandler(updateUser)
+);
+router.patch(
+  '/users/:id/password',
+  protect,
+  authorize('ADMIN'),
+  validate(resetUserPasswordSchema),
+  asyncHandler(resetUserPassword)
 );
 
 module.exports = router;

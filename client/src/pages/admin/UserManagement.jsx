@@ -4,8 +4,10 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import api from '../../api/axios';
 import Spinner from '../../components/Spinner';
+import Icon from '../../components/Icon';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
+import { extractErrorMessage } from '../../utils/errorMessage';
 
 /* ── Constants: one color per role everywhere (filters, badges, avatars) ───────── */
 const ROLES = ['EMT', 'SUPERVISOR', 'ADMIN', 'ASSESSOR_VIEW'];
@@ -17,7 +19,7 @@ const ROLE_META = {
   ASSESSOR_VIEW: { color: '#2563eb', dark: '#1d4ed8', bg: '#eff6ff', border: '#93c5fd', label: 'Assessor' },
 };
 
-/* ── Zod schema ─────────────────────────────────────────────────────────────── */
+/* ── Zod schemas ────────────────────────────────────────────────────────────── */
 const schema = z.object({
   name:     z.string().trim().min(2, 'Name required'),
   email:    z.string().trim().email('Invalid email'),
@@ -25,6 +27,24 @@ const schema = z.object({
   role:     z.enum(ROLES, { required_error: 'Select a role' }),
   station:  z.string().trim().optional(),
 });
+
+const editSchema = z.object({
+  name:     z.string().trim().min(2, 'Name must be at least 2 characters').max(60),
+  email:    z.string().trim().email('Invalid email'),
+  role:     z.enum(ROLES, { required_error: 'Select a role' }),
+  station:  z.string().trim().max(100).optional(),
+  isActive: z.boolean(),
+});
+
+const resetPasswordSchema = z
+  .object({
+    newPassword: z.string().min(8, 'Minimum 8 characters').max(128),
+    confirmPassword: z.string().min(1, 'Please confirm the new password'),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: 'Passwords do not match',
+    path: ['confirmPassword'],
+  });
 
 /* ── Avatar (uses role color only so it matches badge and filter) ────────────── */
 function Avatar({ name, role }) {
@@ -169,6 +189,306 @@ function CreateUserForm({ onSuccess, horizontal = false }) {
   );
 }
 
+/* ── Edit User Modal (profile update + write-only password reset) ───────────── */
+function EditUserModal({ user, isSelf, onClose, onUpdated }) {
+  const toast = useToast();
+  const {
+    register: registerProfile,
+    handleSubmit: handleProfileSubmit,
+    formState: { errors: profileErrors, isSubmitting: savingProfile },
+  } = useForm({
+    resolver: zodResolver(editSchema),
+    defaultValues: {
+      name: user.name || '',
+      email: user.email || '',
+      role: user.role || 'EMT',
+      station: user.station || '',
+      isActive: Boolean(user.isActive),
+    },
+  });
+
+  const {
+    register: registerPwd,
+    handleSubmit: handlePwdSubmit,
+    reset: resetPwdForm,
+    formState: { errors: pwdErrors, isSubmitting: resettingPwd },
+  } = useForm({
+    resolver: zodResolver(resetPasswordSchema),
+    defaultValues: { newPassword: '', confirmPassword: '' },
+  });
+
+  const [pwdResetDone, setPwdResetDone] = useState(false);
+
+  const busy = savingProfile || resettingPwd;
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onClose]);
+
+  const onSaveProfile = async (data) => {
+    try {
+      const payload = {
+        name: data.name,
+        email: data.email,
+        station: data.station || '',
+      };
+      if (!isSelf) {
+        payload.role = data.role;
+        payload.isActive = data.isActive;
+      }
+      const { data: res } = await api.patch(`/auth/users/${user._id}`, payload);
+      toast(`${res.user.name} updated successfully`, 'success');
+      onUpdated?.(res.user);
+      onClose();
+    } catch (e) {
+      toast(extractErrorMessage(e, 'Failed to update user'), 'error');
+    }
+  };
+
+  const onResetPassword = async (data) => {
+    setPwdResetDone(false);
+    try {
+      await api.patch(`/auth/users/${user._id}/password`, {
+        newPassword: data.newPassword,
+      });
+      resetPwdForm({ newPassword: '', confirmPassword: '' });
+      setPwdResetDone(true);
+      toast(
+        isSelf
+          ? 'Your password was reset. You will need to sign in again when your session expires.'
+          : `Password reset for ${user.name}. Existing sessions were revoked.`,
+        'success'
+      );
+    } catch (e) {
+      toast(extractErrorMessage(e, 'Failed to reset password'), 'error');
+    }
+  };
+
+  return (
+    <div
+      className="admin-qr-modal-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+      role="presentation"
+    >
+      <div
+        className="admin-qr-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="edit-user-modal-title"
+        style={{ maxWidth: 480, textAlign: 'left', maxHeight: '92vh', overflowY: 'auto' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '.6rem', minWidth: 0 }}>
+            <Avatar name={user.name} role={user.role} />
+            <div style={{ minWidth: 0 }}>
+              <h3 id="edit-user-modal-title" style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--primary-dark)' }}>
+                Edit User
+              </h3>
+              <div style={{ fontSize: '.75rem', color: 'var(--sidebar-text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {user.email}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            aria-label="Close edit user dialog"
+            style={{
+              background: 'none', border: '1px solid var(--border-color, #e2e8f0)',
+              borderRadius: 8, width: 32, height: 32,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              cursor: busy ? 'not-allowed' : 'pointer', color: 'var(--sidebar-text-dim)',
+            }}
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+
+        {/* Section 1: Account Details */}
+        <form onSubmit={handleProfileSubmit(onSaveProfile)} noValidate>
+          <div style={{ fontWeight: 700, fontSize: '.78rem', textTransform: 'uppercase', letterSpacing: '.04em', color: 'var(--sidebar-text-dim)', marginBottom: '.65rem' }}>
+            Account Details
+          </div>
+
+          <div style={{ marginBottom: '.7rem' }}>
+            <label htmlFor="edit-user-name" style={{ display: 'block', fontWeight: 600, fontSize: '.75rem', color: 'var(--primary-dark)', marginBottom: '.25rem' }}>
+              Full Name <span style={{ color: '#dc2626' }}>*</span>
+            </label>
+            <input
+              id="edit-user-name"
+              type="text"
+              className={`form-control form-control-sm ${profileErrors.name ? 'is-invalid' : ''}`}
+              {...registerProfile('name')}
+            />
+            {profileErrors.name && <div className="invalid-feedback" style={{ fontSize: '.72rem' }}>{profileErrors.name.message}</div>}
+          </div>
+
+          <div style={{ marginBottom: '.7rem' }}>
+            <label htmlFor="edit-user-email" style={{ display: 'block', fontWeight: 600, fontSize: '.75rem', color: 'var(--primary-dark)', marginBottom: '.25rem' }}>
+              Email Address <span style={{ color: '#dc2626' }}>*</span>
+            </label>
+            <input
+              id="edit-user-email"
+              type="email"
+              className={`form-control form-control-sm ${profileErrors.email ? 'is-invalid' : ''}`}
+              {...registerProfile('email')}
+            />
+            {profileErrors.email && <div className="invalid-feedback" style={{ fontSize: '.72rem' }}>{profileErrors.email.message}</div>}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '.7rem', marginBottom: '.7rem' }}>
+            <div>
+              <label htmlFor="edit-user-role" style={{ display: 'block', fontWeight: 600, fontSize: '.75rem', color: 'var(--primary-dark)', marginBottom: '.25rem' }}>
+                Role <span style={{ color: '#dc2626' }}>*</span>
+              </label>
+              <select
+                id="edit-user-role"
+                disabled={isSelf}
+                className={`form-select form-select-sm ${profileErrors.role ? 'is-invalid' : ''}`}
+                {...registerProfile('role')}
+              >
+                {ROLES.map((r) => (
+                  <option key={r} value={r}>{ROLE_META[r].label}</option>
+                ))}
+              </select>
+              {profileErrors.role && <div className="invalid-feedback" style={{ fontSize: '.72rem' }}>{profileErrors.role.message}</div>}
+            </div>
+
+            <div>
+              <label htmlFor="edit-user-station" style={{ display: 'block', fontWeight: 600, fontSize: '.75rem', color: 'var(--primary-dark)', marginBottom: '.25rem' }}>
+                Station
+              </label>
+              <input
+                id="edit-user-station"
+                type="text"
+                placeholder="e.g. HQ"
+                className={`form-control form-control-sm ${profileErrors.station ? 'is-invalid' : ''}`}
+                {...registerProfile('station')}
+              />
+              {profileErrors.station && <div className="invalid-feedback" style={{ fontSize: '.72rem' }}>{profileErrors.station.message}</div>}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem', marginBottom: '.85rem' }}>
+            <input
+              id="edit-user-active"
+              type="checkbox"
+              disabled={isSelf}
+              className="form-check-input"
+              style={{ marginTop: 0 }}
+              {...registerProfile('isActive')}
+            />
+            <label htmlFor="edit-user-active" style={{ fontSize: '.82rem', fontWeight: 600, color: 'var(--primary-dark)' }}>
+              Account active
+            </label>
+            {isSelf && (
+              <span style={{ fontSize: '.72rem', color: 'var(--sidebar-text-dim)' }}>
+                (Cannot change own role or deactivate self)
+              </span>
+            )}
+          </div>
+
+          <div className="admin-qr-modal-actions" style={{ marginTop: 0 }}>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busy}
+              className="admin-qr-modal-download"
+              style={{ flex: 1 }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="btn-hero admin-qr-modal-print"
+              style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '.4rem' }}
+            >
+              {savingProfile && <span className="spinner-border spinner-border-sm" style={{ width: 12, height: 12 }} />}
+              {savingProfile ? 'Saving…' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+
+        <hr style={{ margin: '1.15rem 0', borderColor: '#e2e8f0' }} />
+
+        {/* Section 2: Reset Password (write-only — existing password is never visible) */}
+        <form onSubmit={handlePwdSubmit(onResetPassword)} noValidate>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '.4rem', fontWeight: 700, fontSize: '.78rem', textTransform: 'uppercase', letterSpacing: '.04em', color: 'var(--primary-dark)', marginBottom: '.35rem' }}>
+            <Icon name="shield" size={14} />
+            Reset Password
+          </div>
+          <p style={{ fontSize: '.75rem', color: 'var(--sidebar-text-dim)', marginBottom: '.7rem', lineHeight: 1.45 }}>
+            Existing passwords cannot be viewed because they are stored securely as one-way hashes. Setting a new password immediately revokes this user&apos;s active sessions.
+          </p>
+
+          <div style={{ marginBottom: '.65rem' }}>
+            <label htmlFor="reset-new-password" style={{ display: 'block', fontWeight: 600, fontSize: '.75rem', color: 'var(--primary-dark)', marginBottom: '.25rem' }}>
+              New Password <span style={{ color: '#dc2626' }}>*</span>
+            </label>
+            <input
+              id="reset-new-password"
+              type="password"
+              autoComplete="new-password"
+              placeholder="Minimum 8 characters"
+              className={`form-control form-control-sm ${pwdErrors.newPassword ? 'is-invalid' : ''}`}
+              {...registerPwd('newPassword')}
+            />
+            {pwdErrors.newPassword && <div className="invalid-feedback" style={{ fontSize: '.72rem' }}>{pwdErrors.newPassword.message}</div>}
+          </div>
+
+          <div style={{ marginBottom: '.8rem' }}>
+            <label htmlFor="reset-confirm-password" style={{ display: 'block', fontWeight: 600, fontSize: '.75rem', color: 'var(--primary-dark)', marginBottom: '.25rem' }}>
+              Confirm New Password <span style={{ color: '#dc2626' }}>*</span>
+            </label>
+            <input
+              id="reset-confirm-password"
+              type="password"
+              autoComplete="new-password"
+              placeholder="Re-enter new password"
+              className={`form-control form-control-sm ${pwdErrors.confirmPassword ? 'is-invalid' : ''}`}
+              {...registerPwd('confirmPassword')}
+            />
+            {pwdErrors.confirmPassword && <div className="invalid-feedback" style={{ fontSize: '.72rem' }}>{pwdErrors.confirmPassword.message}</div>}
+          </div>
+
+          {pwdResetDone && (
+            <div
+              role="status"
+              style={{
+                display: 'flex', alignItems: 'center', gap: '.4rem',
+                padding: '.45rem .65rem', marginBottom: '.7rem', borderRadius: 8,
+                background: '#f0fdf4', border: '1px solid #86efac', color: '#166534',
+                fontSize: '.76rem', fontWeight: 600,
+              }}
+            >
+              <Icon name="check" size={14} />
+              Password reset and active sessions revoked.
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={busy}
+            className="btn btn-outline-danger btn-sm"
+            style={{ width: '100%', minHeight: 40, fontWeight: 600, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '.4rem' }}
+          >
+            {resettingPwd && <span className="spinner-border spinner-border-sm" style={{ width: 12, height: 12 }} />}
+            {resettingPwd ? 'Resetting…' : 'Reset Password'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 /* ── Main Page ──────────────────────────────────────────────────────────────── */
 export default function UserManagement() {
   const { user: currentUser } = useAuth();
@@ -176,6 +496,7 @@ export default function UserManagement() {
   const [users, setUsers]     = useState([]);
   const [loading, setLoading] = useState(true);
   const [toggling, setToggling] = useState(null);
+  const [editingUser, setEditingUser] = useState(null);
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState(''); // '' | 'active' | 'inactive'
   const [stationFilter, setStationFilter] = useState('');
@@ -411,17 +732,29 @@ export default function UserManagement() {
                           {u.createdAt ? new Date(u.createdAt).toLocaleDateString('en-GB') : '—'}
                         </td>
                         <td>
-                          <button
-                            type="button"
-                            onClick={() => handleToggle(u)}
-                            disabled={toggling === u._id}
-                            aria-label={u.isActive ? `Deactivate ${u.name}` : `Activate ${u.name}`}
-                            className="admin-toggle-btn"
-                          >
-                            {toggling === u._id
-                              ? <span className="spinner-border spinner-border-sm" style={{ width: 10, height: 10 }} />
-                              : u.isActive ? 'Deactivate' : 'Activate'}
-                          </button>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '.4rem' }}>
+                            <button
+                              type="button"
+                              onClick={() => setEditingUser(u)}
+                              aria-label={`Edit ${u.name}`}
+                              className="admin-toggle-btn"
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: '.3rem' }}
+                            >
+                              <Icon name="edit" size={13} />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggle(u)}
+                              disabled={toggling === u._id}
+                              aria-label={u.isActive ? `Deactivate ${u.name}` : `Activate ${u.name}`}
+                              className="admin-toggle-btn"
+                            >
+                              {toggling === u._id
+                                ? <span className="spinner-border spinner-border-sm" style={{ width: 10, height: 10 }} />
+                                : u.isActive ? 'Deactivate' : 'Activate'}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -450,23 +783,46 @@ export default function UserManagement() {
                       {u.isActive ? 'Active' : 'Inactive'}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle(u)}
-                    disabled={toggling === u._id}
-                    aria-label={u.isActive ? `Deactivate ${u.name}` : `Activate ${u.name}`}
-                    className="admin-card-btn admin-user-card-toggle"
-                  >
-                    {toggling === u._id
-                      ? <span className="spinner-border spinner-border-sm" />
-                      : u.isActive ? 'Deactivate' : 'Activate'}
-                  </button>
+                  <div className="admin-card-actions">
+                    <button
+                      type="button"
+                      onClick={() => setEditingUser(u)}
+                      aria-label={`Edit ${u.name}`}
+                      className="admin-card-btn"
+                      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '.35rem' }}
+                    >
+                      <Icon name="edit" size={14} />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggle(u)}
+                      disabled={toggling === u._id}
+                      aria-label={u.isActive ? `Deactivate ${u.name}` : `Activate ${u.name}`}
+                      className="admin-card-btn admin-user-card-toggle"
+                    >
+                      {toggling === u._id
+                        ? <span className="spinner-border spinner-border-sm" />
+                        : u.isActive ? 'Deactivate' : 'Activate'}
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
           </>
         )}
       </div>
+
+      {editingUser && (
+        <EditUserModal
+          user={editingUser}
+          isSelf={editingUser._id === currentUser?._id}
+          onClose={() => setEditingUser(null)}
+          onUpdated={(updated) =>
+            setUsers((prev) => prev.map((u) => (u._id === updated._id ? updated : u)))
+          }
+        />
+      )}
     </div>
   );
 }

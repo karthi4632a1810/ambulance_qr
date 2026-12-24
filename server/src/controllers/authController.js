@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const User = require('../models/User');
 const {
   generateAccessToken,
@@ -252,4 +253,127 @@ const toggleUserStatus = async (req, res, next) => {
   res.json({ success: true, user });
 };
 
-module.exports = { register, login, refresh, logout, getMe, listUsers, toggleUserStatus };
+const updateUser = async (req, res, next) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    const err = new Error('Invalid user ID');
+    err.statusCode = 400;
+    return next(err);
+  }
+
+  const isSelf = String(req.params.id) === String(req.user._id);
+  const { name, email, role, station, isActive } = req.body;
+
+  if (isSelf && isActive === false) {
+    const err = new Error('You cannot deactivate your own account');
+    err.statusCode = 400;
+    return next(err);
+  }
+  if (isSelf && role !== undefined && role !== 'ADMIN') {
+    const err = new Error('You cannot remove your own ADMIN role');
+    err.statusCode = 400;
+    return next(err);
+  }
+
+  const user = await User.findById(req.params.id).select('+refreshTokenHash');
+  if (!user) {
+    const err = new Error('User not found');
+    err.statusCode = 404;
+    return next(err);
+  }
+
+  const changedFields = [];
+  if (name !== undefined && name !== user.name) {
+    user.name = name;
+    changedFields.push('name');
+  }
+  if (email !== undefined && email.toLowerCase() !== user.email) {
+    const duplicate = await User.findOne({
+      email: email.toLowerCase(),
+      _id: { $ne: user._id },
+    }).lean();
+    if (duplicate) {
+      const err = new Error('Email is already registered');
+      err.statusCode = 409;
+      return next(err);
+    }
+    user.email = email.toLowerCase();
+    changedFields.push('email');
+  }
+  if (role !== undefined && role !== user.role) {
+    user.role = role;
+    changedFields.push('role');
+    // Revoke existing refresh session when role changes so permissions take effect immediately
+    user.refreshTokenHash = null;
+  }
+  if (station !== undefined && station !== (user.station || '')) {
+    user.station = station;
+    changedFields.push('station');
+  }
+  if (isActive !== undefined && isActive !== user.isActive) {
+    user.isActive = isActive;
+    changedFields.push('isActive');
+    if (!isActive) user.refreshTokenHash = null;
+  }
+
+  await user.save();
+
+  await recordSecurityEvent({
+    event: 'USER_UPDATED',
+    req,
+    targetType: 'User',
+    targetId: user._id,
+    meta: { changedFields, role: user.role, isActive: user.isActive },
+  });
+  res.json({ success: true, user });
+};
+
+const resetUserPassword = async (req, res, next) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    const err = new Error('Invalid user ID');
+    err.statusCode = 400;
+    return next(err);
+  }
+
+  const { newPassword } = req.body;
+  const user = await User.findById(req.params.id).select('+password +refreshTokenHash');
+  if (!user) {
+    const err = new Error('User not found');
+    err.statusCode = 404;
+    return next(err);
+  }
+
+  const isSelf = String(req.params.id) === String(req.user._id);
+  // Pre-save hook hashes with bcrypt cost 12; existing sessions are revoked immediately
+  user.password = newPassword;
+  user.refreshTokenHash = null;
+  await user.save();
+
+  if (isSelf) {
+    clearRefreshCookie(req, res);
+  }
+
+  logger.info({ userId: user._id, selfReset: isSelf }, 'User password reset by admin');
+  await recordSecurityEvent({
+    event: 'USER_PASSWORD_RESET',
+    req,
+    targetType: 'User',
+    targetId: user._id,
+    meta: { selfReset: isSelf },
+  });
+  res.json({
+    success: true,
+    message: 'Password reset successfully. Existing sessions have been revoked.',
+  });
+};
+
+module.exports = {
+  register,
+  login,
+  refresh,
+  logout,
+  getMe,
+  listUsers,
+  toggleUserStatus,
+  updateUser,
+  resetUserPassword,
+};
