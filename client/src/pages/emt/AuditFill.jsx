@@ -7,6 +7,7 @@ import LocationAutocomplete from '../../components/LocationAutocomplete';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import { extractErrorMessage } from '../../utils/errorMessage';
+import Icon from '../../components/Icon';
 
 const generateIdempotencyKey = () =>
   typeof crypto !== 'undefined' && crypto.randomUUID
@@ -311,9 +312,10 @@ export default function AuditFill() {
   const handleUploadingChange = (delta) =>
     setUploadingCount((c) => Math.max(0, c + delta));
 
-  const { register, handleSubmit, control, setValue, watch, reset } = useForm();
+  const { register, handleSubmit, control, setValue, watch, reset, getValues } = useForm();
   const fromValue = watch('from') || '';
   const toValue = watch('to') || '';
+  const patientIdValue = watch('patientId') || '';
 
   const fetchCurrentLocation = useCallback((silent = false) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -380,7 +382,7 @@ export default function AuditFill() {
             if (raw) {
               const saved = JSON.parse(raw);
               if (saved?.templateId === data.template._id && saved?.values) {
-                reset(saved.values);
+                reset({ ...saved.values, patientId: getValues('patientId') || '' });
                 if (saved.idempotencyKey) idempotencyKeyRef.current = saved.idempotencyKey;
                 setRestoredDraft(true);
               }
@@ -396,7 +398,7 @@ export default function AuditFill() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [numberPlate, token, draftKey, reset]);
+  }, [numberPlate, token, draftKey, reset, getValues]);
 
   // Auto-fetch current GPS location once checklist loads if origin isn't already populated
   useEffect(() => {
@@ -602,23 +604,20 @@ export default function AuditFill() {
         <div className="col-12 col-lg-8">
 
           {/* ── Sticky ambulance + progress banner ── */}
-          <div
-            className="card border-danger border-2 mb-4 shadow-sm audit-fill-sticky"
-            style={{ position: 'sticky', top: 60, zIndex: 100, background: '#fff' }}
-          >
-            <div className="card-body py-2 px-3">
-              <div className="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-1">
-                <div className="d-flex align-items-center gap-2">
-                  <span className="fw-bold text-danger fs-5">{ambulance.numberPlate}</span>
-                  <span className="badge bg-dark">{ambulance.type}</span>
-                  {ambulance.station && (
-                    <span className="text-muted small">📍 {ambulance.station}</span>
-                  )}
-                </div>
-                <span className="text-muted small">{template.name} v{template.version}</span>
+          <div className="audit-sticky-header audit-fill-sticky">
+            <div className="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-1">
+              <div className="d-flex align-items-center gap-2 flex-wrap">
+                <span className="plate-badge" style={{ fontSize: '.84rem', padding: '.3rem .7rem' }}>{ambulance.numberPlate}</span>
+                <span className="badge bg-dark">{ambulance.type}</span>
+                {ambulance.station && (
+                  <span className="text-muted small d-inline-flex align-items-center gap-1">
+                    <Icon name="pin" size={12} /> {ambulance.station}
+                  </span>
+                )}
               </div>
-              <ProgressBar answered={answeredCount} total={requiredTotal} />
+              <span className="text-muted small">{template.name} v{template.version}</span>
             </div>
+            <ProgressBar answered={answeredCount} total={requiredTotal} />
           </div>
 
           {restoredDraft && (
@@ -642,15 +641,20 @@ export default function AuditFill() {
 
           <form onSubmit={handleSubmit(onSubmit)} noValidate>
             {/* Trip metadata */}
-            <div className="card border-0 shadow-sm mb-4">
-              <div className="card-header bg-white fw-bold border-bottom">
-                📋 Trip Information
+            <div className="audit-section-card">
+              <div className="audit-section-title">
+                <Icon name="clipboard" size={17} /> Trip Information
               </div>
-              <div className="card-body">
+              <div>
                 <div className="row g-3">
                   <div className="col-md-6">
                     <label className="form-label">Patient ID (optional)</label>
                     <input type="text" className="form-control" {...register('patientId')} placeholder="e.g. PT-20260101" />
+                    {restoredDraft && !patientIdValue.trim() && (
+                      <div className="form-text text-warning fw-semibold" style={{ fontSize: '.74rem' }}>
+                        Draft restored — Patient ID is not stored in local drafts for privacy. Re-enter it if applicable before submitting.
+                      </div>
+                    )}
                   </div>
                   <div className="col-md-6">
                     <label className="form-label">Trip Type</label>
@@ -739,14 +743,16 @@ export default function AuditFill() {
             </div>
 
             {/* Checklist */}
-            <div className="card border-0 shadow-sm mb-4">
-              <div className="card-header bg-white d-flex justify-content-between align-items-center border-bottom">
-                <span className="fw-bold">Checklist ({sorted.length} questions)</span>
-                <span className="badge bg-danger">
+            <div className="audit-section-card">
+              <div className="audit-section-title justify-content-between mb-3">
+                <span className="d-inline-flex align-items-center gap-2">
+                  <Icon name="shield" size={17} /> Checklist ({sorted.length} questions)
+                </span>
+                <span className="badge bg-primary" style={{ fontSize: '.68rem' }}>
                   {sorted.filter((q) => q.required).length} mandatory
                 </span>
               </div>
-              <div className="card-body">
+              <div>
                 {sorted.map((q, idx) => (
                   <QuestionField
                     key={q.key}
@@ -764,14 +770,14 @@ export default function AuditFill() {
             <div className="d-flex gap-3 pb-5 audit-fill-actions flex-wrap">
               <button
                 type="submit"
-                className="btn btn-danger px-5 fw-bold py-2"
+                className="btn-hero px-5 py-2"
                 disabled={submitting || uploadingCount > 0}
               >
                 {submitting
                   ? <><span className="spinner-border spinner-border-sm me-2" />Submitting…</>
                   : uploadingCount > 0
                     ? <><span className="spinner-border spinner-border-sm me-2" />Waiting for upload…</>
-                    : '✅ Submit Audit'}
+                    : <><Icon name="check" size={17} /> Submit Audit</>}
               </button>
               <button
                 type="button"

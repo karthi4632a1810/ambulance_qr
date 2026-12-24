@@ -1409,11 +1409,11 @@ code, kbd, pre, samp,
 }
 
 @media (max-width: 900px) {
-  .login-shell { flex-direction: column; }
+  .login-shell { flex-direction: column-reverse; }
   .login-brand {
     flex: none;
-    border-radius: 0 0 28px 28px;
-    padding: 2.2rem 1.5rem 2rem;
+    border-radius: 28px 28px 0 0;
+    padding: 1.75rem 1.25rem 2rem;
     align-items: flex-start;
   }
   .login-brand-content { max-width: 100%; }
@@ -1422,11 +1422,11 @@ code, kbd, pre, samp,
   .login-brand p { margin-bottom: 1.25rem; }
   .login-features { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
   .login-feature { margin-bottom: 0; padding: .55rem .65rem; font-size: .78rem; }
-  .login-form-side { padding: 1.25rem .9rem 2rem; align-items: flex-start; }
+  .login-form-side { padding: 1.5rem .9rem 1.25rem; align-items: flex-start; }
   .login-card { padding: 1.5rem 1.15rem; border-radius: 22px; }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 340px) {
   .login-features { grid-template-columns: 1fr; }
 }
 
@@ -3127,6 +3127,8 @@ code, kbd, pre, samp,
 @media (max-width: 420px) {
   .app-content { padding-left: .7rem; padding-right: .7rem; }
   .app-header { padding-left: .75rem; padding-right: .75rem; }
-  .app-header-name { max-width: 90px; }
+  .app-header-name { display: none; }
+  .app-header-user { padding: .2rem; }
+  .app-header-avatar { width: 32px; height: 32px; }
   .app-header-station { display: none; }
 }

@@ -56,7 +56,7 @@ export default function AuditLanding() {
           If you scanned a sticker, it may have been rotated by an administrator, or the ambulance may be inactive.
         </p>
         <Link to="/scan" className="btn-hero mt-2">
-          <Icon name="arrowLeft" size={15} /> Back to Scan / Manual Entry
+          <Icon name="arrowLeft" size={15} /> Back to QR Scanner
         </Link>
       </div>
     );

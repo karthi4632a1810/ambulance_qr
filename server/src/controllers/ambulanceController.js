@@ -208,18 +208,18 @@ const rotateQr = async (req, res, next) => {
   res.json({ success: true, qrBase64, rotatedAt: ambulance.lastQrRotatedAt, reason });
 };
 
-/** Public: validate QR token and return ambulance + active template.
- *  Any authenticated user (including EMT) can resolve without a token for manual
- *  number-plate entry; unauthenticated or QR-scan flows must supply t=.
+/** Validate QR token and return ambulance + active template.
+ *  EMT users must always supply a valid QR token (?t=); manual entry is disabled.
+ *  ADMIN / SUPERVISOR / ASSESSOR_VIEW may view ambulance metadata read-only without t=.
  */
 const resolveQr = async (req, res, next) => {
   const { numberPlate } = req.params;
   const { t: token } = req.query;
 
-  const bypassToken = !!req.user;
+  const bypassToken = !!req.user && req.user.role !== 'EMT';
 
   if (!token && !bypassToken) {
-    const err = new Error('QR token is missing');
+    const err = new Error('QR token is missing. Please scan the ambulance QR sticker.');
     err.statusCode = 400;
     return next(err);
   }

@@ -1,24 +1,16 @@
 /**
- * EMT Scan page: open camera to scan ambulance QR, or enter number plate manually.
- * QR codes encode the audit fill URL (e.g. /audit/:numberPlate/fill?t=token).
- * Manual entry navigates to /audit/:numberPlate; AuditLanding resolves token or prompts.
+ * EMT Scan page: camera-only ambulance QR scanning.
+ * QR codes encode the audit fill URL (e.g. /login?returnTo=/audit/:plate/fill?t=token
+ * or direct /audit/:plate/fill?t=token). Manual entry is disabled.
  */
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useForm } from 'react-hook-form';
-import { z } from 'zod';
-import { zodResolver } from '@hookform/resolvers/zod';
 import { Html5Qrcode } from 'html5-qrcode';
 import { getAuditPathFromScanned, isSafeAuditPath } from '../../utils/qrPath';
 import Icon from '../../components/Icon';
 
 const SCANNER_ELEMENT_ID = 'audit-scan-reader';
 const SCANNER_QRBOX = { width: 260, height: 260 };
-const RECENT_PLATES_MAX = 5;
-
-const schema = z.object({
-  numberPlate: z.string().trim().min(2, 'Enter a valid number plate'),
-});
 
 export default function AuditScan() {
   const navigate = useNavigate();
@@ -26,14 +18,6 @@ export default function AuditScan() {
   const scannedRef = useRef(false);
   const [isScanning, setIsScanning] = useState(false);
   const [scanError, setScanError] = useState(null);
-  const [recent] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('recentPlates') ?? '[]'); }
-    catch { return []; }
-  });
-
-  const { register, handleSubmit, setValue, formState: { errors } } = useForm({
-    resolver: zodResolver(schema),
-  });
 
   useEffect(() => {
     if (!isScanning) return;
@@ -82,7 +66,7 @@ export default function AuditScan() {
           const secure = typeof window !== 'undefined' && !window.isSecureContext;
           const hint = secure
             ? ' Use HTTPS or localhost and allow camera permission.'
-            : ' Allow camera permission for this site or use manual entry below.';
+            : ' Allow camera permission for this site and try again.';
           setScanError(msg + hint);
           setIsScanning(false);
           scannerRef.current = null;
@@ -105,13 +89,6 @@ export default function AuditScan() {
     setScanError(null);
   };
 
-  const onSubmit = ({ numberPlate }) => {
-    const plate = numberPlate.trim().toUpperCase();
-    const updated = [plate, ...recent.filter((p) => p !== plate)].slice(0, RECENT_PLATES_MAX);
-    try { localStorage.setItem('recentPlates', JSON.stringify(updated)); } catch { /* ignore */ }
-    navigate(`/audit/${encodeURIComponent(plate)}`);
-  };
-
   return (
     <div className="row justify-content-center audit-scan-wrap">
       <div className="col-12 col-md-8 col-lg-5 px-0">
@@ -122,7 +99,7 @@ export default function AuditScan() {
           </div>
           <h3>Start Audit</h3>
           <p className="text-muted small mb-0">
-            Scan the QR sticker on the ambulance, or enter the number plate below.
+            Scan the QR sticker on the ambulance to open its checklist.
           </p>
         </div>
 
@@ -145,7 +122,7 @@ export default function AuditScan() {
             </div>
             {scanError && (
               <div className="alert alert-warning py-2 small" role="alert">
-                {scanError} Use manual entry below.
+                {scanError}
               </div>
             )}
           </>
@@ -162,53 +139,6 @@ export default function AuditScan() {
           </div>
         )}
 
-        <div className="audit-section-card anim-fade-up anim-delay-2">
-          <div className="audit-section-title">
-            <Icon name="edit" size={17} /> Manual Entry
-          </div>
-          <form onSubmit={handleSubmit(onSubmit)} noValidate>
-            <div className="mb-3">
-              <label className="form-label" htmlFor="plate-input">Number Plate</label>
-              <input
-                id="plate-input"
-                type="text"
-                className={`form-control text-uppercase text-center fw-bold ${errors.numberPlate ? 'is-invalid' : ''}`}
-                placeholder="e.g. AMB-001"
-                autoCapitalize="characters"
-                style={{ fontSize: '1.05rem', letterSpacing: '.06em', padding: '.75rem 1rem' }}
-                {...register('numberPlate')}
-              />
-              {errors.numberPlate && (
-                <div className="invalid-feedback">{errors.numberPlate.message}</div>
-              )}
-            </div>
-            <button type="submit" className="btn-hero w-100 py-2">
-              <Icon name="ambulance" size={17} /> Proceed to Ambulance
-            </button>
-          </form>
-        </div>
-
-        {recent.length > 0 && (
-          <div className="mt-3 anim-fade-up anim-delay-3">
-            <p className="section-label mb-2">Recently audited</p>
-            <div className="d-flex flex-wrap gap-2">
-              {recent.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  className="plate-badge"
-                  style={{ cursor: 'pointer', border: '1px solid #0e2748' }}
-                  onClick={() => {
-                    setValue('numberPlate', p);
-                    navigate(`/audit/${encodeURIComponent(p)}`);
-                  }}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );
